@@ -6,7 +6,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -158,7 +158,7 @@ export async function openCard(t3, browser, session, launch) {
 /** Read and press things in the app. */
 function drive(frame) {
   const has = (text, ms) => until(() => frame.evaluate(t => document.body.innerText.toLowerCase().includes(t.toLowerCase()), text).catch(() => false), "“" + text + "” in the card", ms)
-    .catch(async error => { throw new Error(error.message + ". It shows: " + await frame.evaluate(() => document.body.innerText.slice(0, 1200))); });
+    .catch(async error => { throw new Error(error.message + ". It shows: " + await frame.evaluate(() => document.body.innerText.slice(0, 1200) || "no visible text, " + document.visibilityState + ", " + document.body.innerHTML.slice(0, 1200))); });
   const press = (text, scope = "button, a, [role=menuitem], [role=tab]") => until(() => frame.evaluate((t, s) => {
     const found = [...document.querySelectorAll(s)].find(e => (e.innerText?.trim() || e.ariaLabel || "").toLowerCase().includes(t.toLowerCase()) && !e.disabled && e.offsetParent);
     found?.click();
@@ -579,7 +579,7 @@ export async function checkRelay() {
   slow.connect("s", "claude-code");
   assert.match((await slow.next("s", { wait: 20 })).text, /Call lesson_next again/);
   await delay(9000);
-  assert.match((await slow.next("s", { wait: 20_000 })).text, /End your turn/);
+  assert.match((await slow.next("s", { wait: 5000 })).text, /End your turn/);
 
   relay.automate("b", two, true);
   // After a restart, work of a lesson waits for its own thread, also when another thread is used first.
@@ -650,8 +650,8 @@ export async function checkBackground() {
 }
 
 export async function checkArtifacts() {
-  await withProfile(async start => {
-    const agent = await start("claude-code");
+  await withProfile(async (start, profile) => {
+    const thread = randomUUID(), agent = await start("claude-code", thread);
     let { lesson, turn } = await lessonWith(agent, "Area");
     await allow(agent, lesson);
     turn = await agent.say(turn, [{ tool: "visual", input: { brief: "A square" } }, { tool: "demo", input: { title: "Area", brief: "One slider" } },
@@ -684,7 +684,25 @@ export async function checkArtifacts() {
       seen.push(turn.text);
       await agent.reply(turn.request, undefined, "Here it is.");
     }
-    console.log("Figures, demos and PDF: original workers, forced review, browser test, page pictures and delivery passed.");
+
+    // The original starts an unfinished job again after a restart. With limited file access it still reads the file sent to its lesson.
+    await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: true, folders: [] } } });
+    const kept = path.join(profile.dir, "t3-files/attached1/sample.pdf");
+    await mkdir(path.dirname(kept), { recursive: true });
+    await copyFile(new URL("../../tests/fixtures/sample-3page.pdf", import.meta.url), kept);
+    void say(agent, lesson, { type: "text", text: "Read " + kept });
+    turn = await agent.main();
+    turn = await agent.say(turn, [{ tool: "pdf", input: { path: kept, question: "What is on page 1?" } }]);
+    await agent.reply(turn.request, undefined, "I am reading it.");
+    await agent.job("pdfReader");
+    const address = "http://127.0.0.1:" + profile.port + "/__t3/";
+    await agent.api("/__t3/stop", { method: "POST" });
+    await until(() => fetch(address + "hello").then(() => false, () => true), "the end of the server");
+    const again = await start("claude-code", thread);
+    await again.call("lesson_open", { lesson });
+    await again.api("/api/activity");
+    assert.match((await again.next({ job: await again.job("pdfReader") })).text, /What is on page 1\?/);
+    console.log("Figures, demos and PDF: original workers, forced review, browser test, page pictures, delivery and restart passed.");
   });
 }
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"><rect width="200" height="120" fill="white"/><rect x="40" y="20" width="80" height="80" fill="none" stroke="black"/></svg>';
@@ -775,16 +793,6 @@ export async function checkSettings(t3, chrome) {
     assert.match(turn.text, /OVERRIDE: speak like a carpenter\./);
     await agent.reply(turn.request, undefined, "Measure twice.");
 
-    // With file access limited to no folder at all, a lesson still reads the files attached to it, and no other.
-    await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: true, folders: [] } } });
-    const [mine, other] = ["attached1", "attached2"].map(id => path.join(profile.dir, "t3-files", id, "notes.md"));
-    for (const file of [mine, other]) await agent.api("/__t3/attach?path=" + path.basename(path.dirname(file)) + "/notes.md", { method: "POST", body: "TEXT OF " + path.basename(path.dirname(file)) });
-    void say(agent, lesson, { type: "text", text: "Read " + mine });
-    const files = await agent.reply((await agent.next()).request, [mine, other].map(file => ({ tool: "read", input: { path: file } })));
-    assert.match(files.text, /TEXT OF attached1/);
-    assert.doesNotMatch(files.text, /TEXT OF attached2/);
-    await agent.reply(files.request, undefined, "Read.");
-
     // All five plugins start, and one opens inside the card.
     const { plugins } = await agent.api("/api/plugins");
     const names = ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks", "session-notes"];
@@ -820,6 +828,30 @@ export async function checkSettings(t3, chrome) {
       await until(() => inLesson.frame.evaluate(() => [...document.querySelectorAll("[contenteditable=true], textarea")].some(e => (e.value ?? e.innerText).includes("Measure twice."))), "the note");
       assert.deepEqual(inLesson.events.errors, []);
     } finally { await browser.close(); }
-    console.log("Settings: blocked keys and providers, prompt override, five plugins, their worker and their actions passed.");
+
+    // With file access limited to no folder at all, a lesson still reads the files attached to it, and no other.
+    await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: true, folders: [] } } });
+    const [mine, other] = ["attached1", "attached2"].map(id => path.join(profile.dir, "t3-files", id, "notes.md"));
+    for (const file of [mine, other]) await agent.api("/__t3/attach?path=" + path.basename(path.dirname(file)) + "/notes.md", { method: "POST", body: "TEXT OF " + path.basename(path.dirname(file)) });
+    void say(agent, lesson, { type: "text", text: "Read this." });
+    const { request } = await agent.next();
+    // The learner sends it while the agent works.
+    await agent.api("/api/chats/" + lesson + "/steer", { method: "POST", body: { input: { type: "steer", id: "extra", text: "Read " + mine } } });
+    const files = await agent.reply(request, [mine, other].map(file => ({ tool: "read", input: { path: file } })));
+    assert.match(files.text, /TEXT OF attached1/);
+    assert.doesNotMatch(files.text, /TEXT OF attached2/);
+    await agent.reply(files.request, undefined, "Read.");
+    // The refused path is in the lesson now. That gives no access to it.
+    void say(agent, lesson, { type: "text", text: "Go on." });
+    const refused = await agent.reply((await agent.next()).request, [{ tool: "read", input: { path: other } }]);
+    assert.match(refused.text, /RESULT OF read \(error\)/);
+    await agent.reply(refused.request, undefined, "I can't.");
+    // Neither do the key files of a desktop app beside it.
+    await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: false, folders: [] } } });
+    void say(agent, lesson, { type: "text", text: "Go on." });
+    const keys = await agent.reply((await agent.next()).request, [{ tool: "read", input: { path: fileURLToPath(new URL("../../auth.json", import.meta.url)) } }]);
+    assert.match(keys.text, /protected location/);
+    await agent.reply(keys.request, undefined, "I can't.");
+    console.log("Settings: blocked keys and providers, prompt override, five plugins, their worker and their actions, and file access passed.");
   });
 }

@@ -3,9 +3,9 @@
 import http from "node:http";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { glob, mkdir, readFile } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { Readable } from "node:stream";
@@ -59,6 +59,7 @@ const relay = new Relay({ file: path.join(dataDir, "t3-background.json"),
 installT3Host(relay);
 lh = await import("../../src/server/index.ts");
 // The original looks for its own provider sign-ins, also only to list models. T3's agents do the work here, so it never reads any.
+const { setJobRespawn, setTurnRunner } = await import("../../src/server/jobs.ts");
 const { configureWebSubscriptionRuntime } = await import("../../src/agent/subscription-runtime.ts");
 configureWebSubscriptionRuntime(undefined);
 const { configureWorkerRequestAdmission } = await import("../../src/agent/worker-request-admission.ts");
@@ -67,7 +68,7 @@ const { isKnownAuthKey } = await import("../../src/core/auth-keys.ts");
 const { DICTATION_ENGINES } = await import("../../src/core/dictation.ts");
 const { fixedModel } = await import("../../src/core/settings-resolution.ts");
 const { fileAccessPolicy } = await import("../../src/server/file-access.ts");
-const { isSensitivePath } = await import("../../src/agent/tools/fs-shared.ts");
+const { isSensitivePath, otherProfiles } = await import("../../src/agent/tools/fs-shared.ts");
 const { setFileAccessPolicy } = await import("../../src/agent/tools/file-access.ts");
 const { headlessOverride, realHeadless, resolveChromeExecutablePath, runDemoOnPage } = await import("../../src/agent/subagents/headless.ts");
 
@@ -121,16 +122,30 @@ for await (const file of glob("app/api/**/route.ts", { cwd: root })) files.push(
 const api = router(files.map(file => [path.posix.dirname(file).slice("app".length), pathToFileURL(path.join(root, file)).href]));
 const page = router(Object.entries(pages));
 
-// The learner chose these files. When file access is limited to some folders, each stays readable in the lessons that mention it.
-const lessonWork = new AsyncLocalStorage();
+// The original keeps lessons away from its own key files. Here that covers this data folder, so add the ones
+// of the desktop app, of a copy of the repository and of the T3 lessons that an import replaced.
+const apps = process.platform === "win32" ? process.env.APPDATA ?? path.join(homedir(), "AppData/Roaming") : process.platform === "darwin"
+  ? path.join(homedir(), "Library/Application Support") : process.env.XDG_CONFIG_HOME ?? path.join(homedir(), ".config");
+for (const place of [root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")])
+  for (const dir of new Set([place, existsSync(place) ? realpathSync(place) : place])) otherProfiles.push({ authFile: path.join(dir, "auth.json"), data: path.join(dir, "data") });
+for (const name of readdirSync(path.dirname(dataDir))) if (name.startsWith(path.basename(dataDir) + "-before-import-")) {
+  const dir = path.join(path.dirname(dataDir), name);
+  otherProfiles.push({ authFile: path.join(dir, "auth.json"), data: dir });
+}
+
+// The learner chose these files. When file access is limited to some folders, each stays readable in the lessons they sent it to.
+const lessonWork = new AsyncLocalStorage(), sentFile = path.join(dataDir, "t3-sent.json");
+const sent = readRecord(sentFile); // lesson -> the folders of its files
 const attachments = path.join(dataDir, "t3-files");
 mkdirSync(attachments, { recursive: true });
 setFileAccessPolicy(() => {
-  const policy = fileAccessPolicy(), { key, message } = lessonWork.getStore() ?? {};
-  if (!policy.restricted || policy.error || !key) return policy;
-  const text = message + JSON.stringify(lh.getChat(key));
-  return { ...policy, folders: [...policy.folders, ...readdirSync(attachments).filter(id => text.includes(id)).map(id => path.join(attachments, id))] };
+  const policy = fileAccessPolicy();
+  return policy.restricted && !policy.error ? { ...policy, folders: [...policy.folders, ...(sent[lessonWork.getStore()] ?? []).map(id => path.join(attachments, id))] } : policy;
 });
+// Turns and jobs that the original starts by itself, as after a restart, belong to their lesson too.
+const { turnRunner, respawn } = globalThis.__lhWakePipeline;
+setTurnRunner((lesson, ...rest) => lessonWork.run(lesson, () => turnRunner(lesson, ...rest)));
+setJobRespawn((job, ...rest) => lessonWork.run(lh.stores.jobStore.getJob(job)?.chatId, () => respawn(job, ...rest)));
 const storageFile = path.join(dataDir, "t3-browser.json");
 const storage = readRecord(storageFile); // window sizes and open tabs
 const tickets = new Map(); // one download each
@@ -218,8 +233,12 @@ async function callApi(req, res, url, client) {
     // Renaming or deleting a lesson and turning a figure's colors are no work on it.
     if (client) relay.own(client, req.method === "POST" && !url.pathname.endsWith("/artifact-ui") ? key : undefined);
   }
-  const work = { key, message: Buffer.isBuffer(body) ? body.toString() : "" };
-  const response = await lessonWork.run(work, () => relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
+  if (key && req.method === "POST" && Buffer.isBuffer(body) && body.includes("t3-files")) {
+    sent[key] = [...new Set([...sent[key] ?? [], ...readdirSync(attachments).filter(id => body.includes(id))])];
+    writeFileSync(sentFile + ".tmp", JSON.stringify(sent));
+    renameSync(sentFile + ".tmp", sentFile);
+  }
+  const response = await lessonWork.run(key, () => relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
     { params: Promise.resolve(found.params) })));
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...cors });
   if (!response.body) return res.end();
@@ -279,6 +298,8 @@ async function handle(req, res) {
   const url = new URL(req.url, origin);
   const { pathname } = url;
   if (pathname === "/") return sendFile(res, "/index.html");
+  // Proves that this is LearnHarness before anyone sends the token here.
+  if (pathname === "/__t3/hello") return sendJson(res, { proof: createHmac("sha256", token).update("hello " + url.searchParams.get("nonce")).digest("hex") });
   if (pathname === "/panel") {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY" });
     return res.end(await readFile(new URL("./card.html", import.meta.url)));

@@ -86,7 +86,8 @@ export class Relay {
     this.#silent = silentMs;
     this.#idle = idleMs;
     const saved = readRecord(file);
-    this.#automation = record(saved.threads ? saved.choices : saved); // earlier versions kept only the choices
+    const choices = record(saved.threads ? saved.choices : saved); // earlier versions kept only the choices
+    this.#automation = Object.fromEntries(Object.entries(choices).map(([key, choice]) => [key, { ...record(choice), on: choice?.on === true }]));
     this.#owners = new Map(Object.entries(record(saved.threads)));
     this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
   }
@@ -399,7 +400,7 @@ export class Relay {
   /** Whether the learner allowed background work, for the provider this client has. */
   #suits(key, client) {
     const choice = this.#automation[key], name = this.#names.get(client);
-    if (choice?.on !== true) return false;
+    if (!choice?.on) return false;
     if (!name || name === choice.provider) return true;
     if (!choice.provider) { // chosen before an agent connected
       choice.provider = name;

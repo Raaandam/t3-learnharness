@@ -103,6 +103,9 @@ function isPluginCredential(absolute: string, dataDir: string): boolean {
 		(parts.length === 3 && parts[0] === "plugins" && parts[2] === "data");
 }
 
+/** Other LearnHarness profiles on this computer, whose keys stay closed too. Only the T3 server adds some. */
+export const otherProfiles: { authFile: string; data: string }[] = [];
+
 function credentialFiles(authFile: string): string[] {
 	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ path.dirname(authFile), name))];
 }
@@ -125,7 +128,9 @@ export function isSensitivePath(absolute: string, home: string = os.homedir(), a
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile))) ||
-		isPluginCredential(file, PATHS.data);
+		isPluginCredential(file, PATHS.data) ||
+		otherProfiles.some((other) => credentialFiles(other.authFile).some((p) => isWithin(file, p)) || isPluginCredential(file, other.data) ||
+			isCredentialTemp(file, path.dirname(other.authFile), path.basename(comparisonPath(other.authFile))));
 }
 
 /** An unrelated inaccessible/broken protected root must not break ordinary

@@ -2,6 +2,7 @@
 // started, on Windows with a job object and on Linux with a systemd scope, and the lessons of
 // other sessions would stop with it.
 import path from "node:path";
+import { createHmac, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -16,6 +17,13 @@ $start = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @
 exit (Invoke-CimMethod Win32_Process -MethodName Create -Arguments @{ CommandLine = $command; ProcessStartupInformation = $start }).ReturnValue`;
 
 const succeeds = child => new Promise(resolve => child.once("error", () => resolve(false)).once("exit", code => resolve(code === 0)));
+
+/** Another program can use the port while LearnHarness is not running. It must not get the token. */
+export async function isHost({ port, token }) {
+  const nonce = randomUUID();
+  const res = await fetch("http://127.0.0.1:" + port + "/__t3/hello?nonce=" + nonce, { signal: AbortSignal.timeout(3000) });
+  return (await res.json().catch(() => ({}))).proof === createHmac("sha256", token).update("hello " + nonce).digest("hex");
+}
 
 /** Run host.mjs in the background. The caller waits until it answers. */
 export async function startHost(dataDir, port) {

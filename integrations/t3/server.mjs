@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { startHost } from "./start.mjs";
+import { isHost, startHost } from "./start.mjs";
 
 const here = file => fileURLToPath(new URL(file, import.meta.url));
 const dataDir = process.env.LH_T3_DATA_DIR ?? here("./data/app");
@@ -45,8 +45,9 @@ async function textOf(res) {
 async function join() {
   const host = JSON.parse(await readFile(path.join(dataDir, "t3-host.json"), "utf8"));
   if (host.port !== port) throw new Error("The running LearnHarness server uses another port.");
+  if (!await isHost(host)) throw new Error("Port " + port + " is used by another program.");
   const res = await request(host, "/__t3/session?name=" + encodeURIComponent(agentName()));
-  if (res.statusCode !== 200) { res.destroy(); throw new Error("Port " + port + " is used by another program."); }
+  if (res.statusCode !== 200) { res.destroy(); throw new Error("LearnHarness refused this session."); }
   // This stays open for the whole session. The server ends after the last one closes.
   res.on("error", () => {}).on("close", () => { session = undefined; }).resume();
   return host;

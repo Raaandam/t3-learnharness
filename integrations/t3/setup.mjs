@@ -6,6 +6,7 @@ import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isHost } from "./start.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const data = fileURLToPath(new URL("./data/", import.meta.url));
@@ -40,6 +41,11 @@ const readJson = file => { try { return JSON.parse(readFileSync(file, "utf8")); 
 async function stopHost(dir = profile) {
   const host = readJson(path.join(dir, "t3-host.json"));
   if (!host) return;
+  if (!await isHost(host).catch(() => false)) {
+    const other = await fetch("http://127.0.0.1:" + host.port + "/__t3/boot", { signal: AbortSignal.timeout(3000) }).then(res => res.text(), () => "");
+    if (!other.includes("This card is no longer connected.")) return;
+    throw new Error("An earlier version of LearnHarness is still running. Close the T3 threads that use it, wait a minute and run this again.");
+  }
   const answers = (name, method) => fetch("http://127.0.0.1:" + host.port + "/__t3/" + name, { method, headers: { "x-lh-t3": host.token }, signal: AbortSignal.timeout(3000) })
     .then(res => res.ok, error => error.name === "TimeoutError");
   await answers("stop", "POST");
