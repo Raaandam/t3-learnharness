@@ -89,6 +89,7 @@ addEventListener("click", event => {
   if (!link || event.defaultPrevented) return;
   if (link.hasAttribute("download")) { event.preventDefault(); void download(link); }
   else if (/^https?:$/.test(link.protocol) && !local(link.href)) { event.preventDefault(); window.open(link.href); }
+  else if (/^\/chat\//.test(link.getAttribute("href"))) { event.preventDefault(); window.__t3.open(link.getAttribute("href")); }
 });
 
 // The original desktop app attaches files by their path. A page can't see paths, so the local

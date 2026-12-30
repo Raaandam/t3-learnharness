@@ -11,6 +11,7 @@ import type {
 } from "../core/plugin-agents.ts";
 import type { PiEngine } from "./models.ts";
 import { t3Host } from "./t3.ts";
+import { fixedModel } from "../core/settings-resolution.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 
 import { QUESTION_TOOLS } from "../core/pending.ts";
@@ -459,7 +460,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 					if (tool.endRun !== undefined) throw new Error(`Input tools always pause; endRun is not allowed: ${toolName}`);
 				} else if (typeof tool.execute !== "function") throw new Error(`Missing execute for server tool: ${toolName}`);
 			}
-			const d = { ...input, model: clone(input.model), tools: input.tools?.map((t) => ({ ...t, parameters: clone(t.parameters), resultSchema: t.resultSchema ? clone(t.resultSchema) : undefined })) };
+			const d = { ...input, model: clone(fixedModel.current ?? input.model), tools: input.tools?.map((t) => ({ ...t, parameters: clone(t.parameters), resultSchema: t.resultSchema ? clone(t.resultSchema) : undefined })) };
 			definitions.set(d.id, d);
 			for (const s of sessions.values()) if (s.record.definitionId === d.id && (d.model.provider === ANTIGRAVITY_PROVIDER || nativeHistory(s))) notify(s);
 			return () => {

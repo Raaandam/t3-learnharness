@@ -60,7 +60,7 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | Images in questions and answers | Original | |
 | Attach files and folders | Adapted | The lesson uses a copy, because T3 gives pages no file paths |
 | Dictation, speech services, local Parakeet | Adapted | In the browser panel, because the browser gives a T3 card no microphone |
-| Up to eight helpers at a time, queue, cancel | Original | The number is the original setting. T3's own limits for subagents apply too |
+| Limit for helpers at a time, queue, cancel | Adapted | The original setting, eight by default. The original counts running model requests. Here a helper keeps its place until its whole job is done. T3's own limits for subagents apply too. |
 
 ### App
 

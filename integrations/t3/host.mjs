@@ -137,6 +137,7 @@ const authorized = given => /^[0-9a-f]{64}$/.test(given) && timingSafeEqual(Buff
 /** Ways to connect another provider. T3's agents do the work here. Keys for search and speech services are welcome. */
 const connectsProvider = (route, { id, section }) => /\/api\/(subscriptions|claude-code|antigravity|custom-provider)\//.test(route) ||
   ["claudeCode", "antigravity"].includes(section) || /\/api\/keys\/./.test(route) && !!id && !isKnownAuthKey(id) && !DICTATION_ENGINES.some(({ keyId }) => keyId === id);
+const LESSON = /chat_[a-z0-9]+_[a-f0-9]{8}/;
 const bodyOf = async req => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -171,9 +172,11 @@ async function sendFile(res, pathname) {
 /** Turn what an original page returns into data. The card renders it with the original components. */
 const element = node => Array.isArray(node) ? node.map(element)
   : node?.$$typeof ? { type: node.type, key: node.key, props: Object.fromEntries(Object.entries(node.props).map(([k, v]) => [k, k === "children" ? element(v) : v])) } : node;
-async function renderPage(res, href) {
+async function renderPage(res, href, client) {
   const url = new URL(href, origin);
   const found = page(url.pathname);
+  const lesson = LESSON.exec(url.pathname)?.[0];
+  if (client && lesson) relay.show(client, lesson);
   try {
     if (!found) return sendJson(res, { notFound: true });
     const searchParams = Object.fromEntries([...new Set(url.searchParams.keys())].map(k => {
@@ -197,7 +200,7 @@ async function callApi(req, res, url, client) {
     if (!["origin", "referer", "x-lh-t3", "x-lh-client"].includes(name) && !name.startsWith("sec-")) headers.set(name, value);
   let body;
   if (!["GET", "HEAD"].includes(req.method)) {
-    let key = /chat_[a-z0-9]+_[a-f0-9]{8}/.exec(url.pathname)?.[0];
+    let key = LESSON.exec(url.pathname)?.[0];
     if (req.headers["content-type"]?.startsWith("application/json")) {
       body = await bodyOf(req);
       try { key ??= JSON.parse(body).chatId; } catch { /* the route reports it */ }
@@ -325,7 +328,7 @@ async function handle(req, res) {
       spawn({ win32: "explorer", darwin: "open" }[process.platform] ?? "xdg-open", [dir], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
       return sendJson(res, {});
     }
-    case "/__t3/page": return renderPage(res, url.searchParams.get("path"));
+    case "/__t3/page": return renderPage(res, url.searchParams.get("path"), client);
     case "/__t3/storage": {
       const { key, value } = await jsonOf(req);
       if (value === null) delete storage[key]; else storage[key] = String(value);

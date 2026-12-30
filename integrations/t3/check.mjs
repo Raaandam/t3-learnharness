@@ -104,8 +104,8 @@ export async function withProfile(run) {
     throw error;
   } finally {
     await Promise.all(sessions.map(s => s.close()));
-    const { pid } = await readFile(path.join(profile.dir, "t3-host.json"), "utf8").then(JSON.parse, () => ({}));
-    if (pid) process.kill(pid);
+    const { token } = await readFile(path.join(profile.dir, "t3-host.json"), "utf8").then(JSON.parse, () => ({}));
+    if (token) await fetch("http://127.0.0.1:" + profile.port + "/__t3/stop", { method: "POST", headers: { "x-lh-t3": token } }).catch(() => {});
     await rm(profile.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
@@ -497,6 +497,39 @@ export async function checkRelay() {
     if (!more) break;
   }
   assert(text.includes(long));
+
+  // An agent that comes back from another lesson gets this one in full. Every request names its lesson.
+  await relay.reply("b", { request: page.request, text: "Hello", wait: 50 });
+  relay.own("b", "chat_three");
+  void ask("chat_three");
+  const third = await next("b");
+  assert.equal(third.lesson, "chat_three");
+  await relay.reply("b", { request: third.request, text: "Hello", wait: 50 });
+  void ask(two, long);
+  assert.match((await next("b")).text, /You are the model inside/);
+
+  // Two plugin threads of one provider. One of them changes it, and the other goes on.
+  relay.connect("c", "antigravity");
+  relay.automate("b", "plugins:antigravity", true);
+  const mine = relay.for("b", () => ask("raw-b")), theirs = relay.for("c", () => ask("raw-c"));
+  assert.equal((await next("c")).workers.length, 1);
+  relay.connect("c", "codex-mcp-client");
+  failed(await theirs);
+  assert.equal((await next("b")).workers[0].job, "raw-b");
+  await relay.reply("b", { request: (await next("b", "raw-b")).request, text: "Done", wait: 50 });
+  await mine;
+
+  // After a restart, work of a lesson waits for its own thread, also when another thread is used first.
+  const later = new Relay({ file, titleOf: key => key });
+  later.connect("x", "antigravity");
+  later.runOpened({ role: "researcher", runId: "r9", sourceId: two });
+  const resumed = later.for("x", () => later.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [{ role: "user", content: "Private" }] }, { sessionId: "r9" }).result());
+  later.automate("x", two, true);
+  assert(!(await later.next("x", { wait: 50 })).workers);
+  later.connect("b", "antigravity");
+  assert.equal((await later.next("b", { wait: 50 })).workers[0].job, "r9");
+  later.runClosed({ runId: "r9" });
+  await resumed;
   await rm(file, { force: true });
   console.log("Relay: summaries, limits, stopping, plugin jobs, providers and pages passed.");
 }
@@ -658,8 +691,7 @@ export async function checkSettings(t3, chrome) {
     const agent = await start("claude-code");
     const launch = await agent.call("lesson_open", {});
     // No key from this PC is used, and T3 is the only model offered.
-    const { statuses, ...keys } = await agent.api("/api/keys");
-    assert(!JSON.stringify([statuses, keys]).includes('"source":"env"'));
+    assert(!JSON.stringify(await agent.api("/api/keys")).includes('"source":"env"'));
     const models = await agent.api("/api/models");
     assert.deepEqual(models.models.map(m => [m.provider, m.id, m.cost]), [["t3", "agent", null]]);
     assert.deepEqual(models.providers.map(p => p.id), ["t3"]);

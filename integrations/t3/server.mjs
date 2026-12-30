@@ -71,12 +71,12 @@ async function ask(call, input, signal) {
 }
 /** What the agent reads: the state first, then the text and pictures. */
 function answer({ text, images = [], ...state }) {
-  if (state.workers) state.next = "Start one fresh subagent per worker with your native subagent tool, on your own provider and model. " +
+  if (state.workers) state.next = "Start one fresh subagent per worker with your native subagent tool, on your own provider and model, so don't set another model. " +
     // A helper must not know the lesson. Codex would hand its whole conversation on.
     (/codex/i.test(agentName()) ? "Spawn it with fork_turns \"none\". " : /claude/i.test(agentName()) ? "Don't use a fork of yourself. " : "") +
     // Antigravity's ready-made subagent type "self" gets no MCP tools.
     (/antigravity/i.test(agentName()) ? "First define a subagent type once with define_subagent, with EnableMCPTools true and EnableWriteTools false, and use it for every worker. The type self can't call LearnHarness. " : "") +
-    "Give it only the prompt, never anything about the lesson. Start them in the background if you can, then call lesson_next at once so the lesson goes on. " +
+    "Give it only the prompt, never anything about the lesson. If the tool needs a description, write \"LearnHarness helper\". Start them in the background if you can, then call lesson_next at once so the lesson goes on. Keep calling it after a worker is done, too. " +
     "If a worker hits a usage limit, is cancelled or can't start, report it with lesson_stop and don't try another provider.";
   return { content: [{ type: "text", text: [Object.keys(state).length ? JSON.stringify(state) : "", text].filter(Boolean).join("\n\n") }, ...images] };
 }

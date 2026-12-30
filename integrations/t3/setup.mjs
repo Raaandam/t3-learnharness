@@ -39,11 +39,12 @@ const readJson = file => { try { return JSON.parse(readFileSync(file, "utf8")); 
 /** A running LearnHarness holds files that change here. It ends itself when asked, and T3 starts it again. */
 async function stopHost(dir = profile) {
   const host = readJson(path.join(dir, "t3-host.json"));
-  const ask = () => fetch("http://127.0.0.1:" + host.port + "/__t3/stop", { method: "POST", headers: { "x-lh-t3": host.token }, signal: AbortSignal.timeout(3000) })
-    .then(async res => res.ok && (await res.json()).stopped === true, () => false);
-  if (!host || !await ask()) return;
-  for (const deadline = Date.now() + 15_000; await ask(); await new Promise(resolve => setTimeout(resolve, 200)))
-    if (Date.now() > deadline) throw new Error("LearnHarness is still running as process " + host.pid + ". End it and run this again.");
+  if (!host) return;
+  const answers = (name, method) => fetch("http://127.0.0.1:" + host.port + "/__t3/" + name, { method, headers: { "x-lh-t3": host.token }, signal: AbortSignal.timeout(3000) })
+    .then(res => res.ok, error => error.name === "TimeoutError");
+  await answers("stop", "POST");
+  for (const deadline = Date.now() + 15_000; await answers("boot", "GET"); await new Promise(resolve => setTimeout(resolve, 200)))
+    if (Date.now() > deadline) throw new Error("LearnHarness is still running. Close the T3 threads that use it, wait a minute and run this again.");
 }
 
 /** True when npm already installed exactly what the lock file asks for. */
@@ -85,8 +86,8 @@ function importData(given) {
 function copyData(from, copy) {
   // Keys and sign-ins stay where they are, also those of plugins. T3's agents do the work here.
   const secret = /^(\.?auth\.json.*|(.*-|\.)?credentials\.json.*)$/, local = /^(debug|t3-.*)$/;
-  // Linked files are copied too, so that nothing here changes the original.
-  cpSync(from, copy, { recursive: true, dereference: true, filter: file => !secret.test(path.basename(file)) && (path.dirname(file) !== from || !local.test(path.basename(file))) });
+  // Linked files are copied too, so that nothing here changes the original. A link can hide a key file under another name.
+  cpSync(from, copy, { recursive: true, dereference: true, filter: file => ![file, realpathSync(file)].some(name => secret.test(path.basename(name))) && (path.dirname(file) !== from || !local.test(path.basename(file))) });
   // The copied choices name models of other providers, so the T3 agent takes their place.
   const settings = readJson(path.join(copy, "settings.json"));
   if (settings) {
@@ -94,7 +95,7 @@ function copyData(from, copy) {
     delete settings.agent?.models;
     writeFileSync(path.join(copy, "settings.json"), JSON.stringify(settings, null, 2));
   }
-  const cards = path.join(copy, "plugins/flashcards/data/flashcards.json"), flashcards = readJson(cards);
+  const cards = path.join(copy, "core-plugin-data/flashcards/flashcards.json"), flashcards = readJson(cards);
   if (flashcards?.settings) {
     flashcards.settings.modelOverride = null;
     delete flashcards.settings.thinkingOverride;

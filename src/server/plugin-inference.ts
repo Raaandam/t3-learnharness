@@ -14,7 +14,7 @@ import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { providerKeyMissing } from "../core/settings.ts";
 import { fixedModel } from "../core/settings-resolution.ts";
-import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
+import { validatePluginInferenceOptions } from "../core/plugin-validation.ts";
 import { captureRecordExtractAuthority } from "./record-lock.ts";
 import type { PluginStorageAuthority } from "../store/plugin-storage.ts";
 import { savedWorkAvailable } from "../agent/saved-work-consumption.ts";
@@ -43,6 +43,11 @@ async function bounded<T>(value: PromiseLike<T> | T, signal: AbortSignal): Promi
 	const cancelled = new Promise<never>((_resolve, reject) => { abort = () => reject(abortError()); signal.addEventListener("abort", abort, { once: true }); });
 	try { return await Promise.race([Promise.resolve(value), cancelled]); }
 	finally { signal.removeEventListener("abort", abort); }
+}
+function optionsFor(value: PluginInferenceOptions | undefined): PluginInferenceOptions {
+	const options = validatePluginInferenceOptions(value);
+	if (fixedModel.current) delete options.reasoning; // it belongs to the model the plugin asked for
+	return options;
 }
 function modelSpec(value: PluginModelSpec): PluginModelSpec {
 	if (fixedModel.current) return { ...fixedModel.current };

@@ -21,6 +21,7 @@ export const router = {
   back() { if (trail.length) show(trail.pop()); },
   forward() {}, prefetch() {},
 };
+window.__t3.open = router.push; // for plain links
 export const usePlace = () => useSyncExternalStore(listener => (listeners.add(listener), () => listeners.delete(listener)), () => current);
 export const useRouter = () => router;
 export const usePathname = () => usePlace().href.split("?")[0];

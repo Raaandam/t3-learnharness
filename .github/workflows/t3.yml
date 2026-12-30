@@ -28,7 +28,7 @@ jobs:
         with:
           node-version: "20"
       - run: npm run t3:setup
-      - name: Setup again changes nothing
+      - name: Setup works again
         run: npm run t3:setup
 
   checks:

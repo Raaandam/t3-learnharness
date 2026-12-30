@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const tests = [
   "compaction", "compaction-service", "compaction-reasoning", "worker-request-admission", "background-capture",
   "golden-fixtures", "session-core", "side-chat", "extraction", "probe-done", "prompt-overrides",
-  "model-catalog", "file-access", "plugin-credential-access", "plugin-inference", "plugin-agents", "plugin-workers",
+  "model-catalog", "settings-resolution", "file-access", "plugin-credential-access", "plugin-inference", "plugin-agents", "plugin-workers",
 ].map(name => "tests/" + name + ".test.ts");
 tests.push("tests/settings-dialog-interaction.test.tsx");
 

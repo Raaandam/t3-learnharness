@@ -28,6 +28,7 @@ const GUIDE = {
 };
 const RESEARCH = "One exception: if web_search reports a missing search key, don't report that search is unavailable. " +
   "Use your own built-in web search for that query and web_fetch for the pages.";
+const OFF = "Background work is off. Turn it on for this lesson and try again.";
 const COMPLETE = "The job is complete. End your task and reply DONE.";
 
 const encoder = new TextEncoder();
@@ -71,7 +72,7 @@ export class Relay {
   #clients = new Map(); // one per open T3 thread: { id, state, since, idleSince, sessions }
   #notes = new Map(); // client -> something its agent should do next
   #names = new Map(); // client -> its provider, also while it is away
-  #owners = new Map(); // lesson -> client
+  #owners = new Map(); // lesson -> client. Saved, because LearnHarness resumes unfinished work of every lesson after a restart.
   #origin = new AsyncLocalStorage(); // the client whose card or panel made the current call
   #last; // the client the learner used last
   #runs = new Map(); // run id -> background run
@@ -80,14 +81,18 @@ export class Relay {
   #listeners = new Set();
   #timer; #limit;
 
-  /** file keeps the learner's choices about background work. limit is how many workers may run at once. */
+  /** file keeps the learner's choices about background work and the thread of each lesson. limit is how many workers may run at once. */
   constructor({ file, titleOf, limit = () => 8, silentMs = 10 * MINUTE, idleMs = 10 * MINUTE }) {
     this.#file = file;
     this.#titleOf = titleOf;
     this.#limit = limit;
     this.#silent = silentMs;
     this.#idle = idleMs;
-    try { this.#automation = JSON.parse(readFileSync(file, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    try {
+      const { choices, threads } = JSON.parse(readFileSync(file, "utf8"));
+      this.#automation = choices;
+      this.#owners = new Map(Object.entries(threads));
+    } catch (error) { if (error.code !== "ENOENT") throw error; }
     this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
   }
 
@@ -112,14 +117,15 @@ export class Relay {
     const lesson = !run && /^chat_/.test(options?.sessionId ?? "") ? options.sessionId : undefined;
     const id = lesson ?? run?.runId ?? options?.sessionId ?? randomUUID();
     let lane = this.#lanes.get(id);
-    const from = this.#origin.getStore() ?? this.#last;
-    if (!lane) this.#lanes.set(id, lane = { id, known: !!run, role: run?.role, from,
-      key: lesson ?? (/^chat_/.test(run?.sourceId ?? "") ? run.sourceId : (run?.sourceId ? "notes:" : "plugins:") + this.#names.get(from)),
+    const owned = lesson ?? (/^chat_/.test(run?.sourceId ?? "") ? run.sourceId : undefined);
+    // Work of a lesson waits for the lesson's own thread, whoever's request started it.
+    const from = owned ? undefined : this.#origin.getStore() ?? this.#last, shared = owned ? undefined : run?.sourceId ? "notes" : "plugins";
+    if (!lane) this.#lanes.set(id, lane = { id, known: !!run, role: run?.role, from, shared, key: owned ?? shared + ":" + this.#names.get(from),
       kind: lesson ? "main" : run?.role === "sideQuestion" ? "side" : "worker",
       // The learner asked for these, or the lesson can't continue without them, as with a history summary.
       foreground: !!lesson || run?.role === "sideQuestion" || !!run?.foreground, seen: [], touched: Date.now() });
     // A review holds a lock that every other lesson's graph work waits for, so it never waits for permission.
-    const refused = lane.stopped ?? (lane.role === "auditor" && !this.#allowed(lane) ? "Background work is off." : undefined);
+    const refused = lane.stopped ?? (lane.role === "auditor" && !this.#allowed(lane) ? OFF : undefined);
     return new Promise((resolve, reject) => {
       if (options?.signal?.aborted) return reject(stopped());
       if (refused) return reject(new Error(refused));
@@ -130,7 +136,7 @@ export class Relay {
         finish(value);
         this.#changed();
       };
-      const abort = () => request.reject(stopped());
+      const abort = () => { request.reject(stopped()); this.#forget(lane); };
       request.resolve = settle(resolve);
       request.reject = settle(reject);
       options?.signal?.addEventListener("abort", abort, { once: true });
@@ -145,9 +151,14 @@ export class Relay {
   own(client, key) {
     this.#last = client;
     if (!key) return;
-    this.#owners.set(key, client);
+    if (this.#owners.get(key) !== client) {
+      this.#owners.set(key, client);
+      this.#save();
+    }
     this.#suits(key, client);
   }
+  /** A card or panel shows this lesson. That moves the lesson only if its thread is not there. */
+  show(client, key) { if (!this.#clients.has(this.#owners.get(key))) this.own(client, key); }
   /** Ask this thread's agent to do something outside the lesson. */
   note(client, text) {
     this.#notes.set(client, { id: randomUUID(), text });
@@ -155,7 +166,7 @@ export class Relay {
   }
   automate(client, key, on) {
     if (on) this.#automation[key] = { on: true, provider: this.#names.get(client) };
-    else this.#off(key, "You turned background work off.", false);
+    else this.#off(key, OFF, false);
     this.#save();
   }
   status(client) {
@@ -180,6 +191,10 @@ export class Relay {
   connect(id, name) {
     const agent = this.#clients.get(id) ?? { id, state: "away", since: Date.now(), sessions: 0 };
     this.#clients.set(id, Object.assign(agent, { sessions: agent.sessions + 1 }));
+    if (this.#names.get(id) !== name) for (const lane of this.#lanes.values()) if (lane.shared && (lane.client ?? lane.from) === id) {
+      if (lane.issued) this.#halt(lane, "This T3 thread changed its provider.");
+      lane.key = lane.shared + ":" + name;
+    }
     this.#names.set(id, name);
     this.#last ??= id;
     for (const [key, owner] of this.#owners) if (owner === id) this.#suits(key, id); // the thread can have changed its provider
@@ -207,13 +222,15 @@ export class Relay {
     let result;
     try {
       result = await this.#until(() => this.#pick(client), wait, signal);
-      if (result) return result;
+      if (result) {
+        agent.idleSince = undefined;
+        return result;
+      }
       agent.idleSince ??= Date.now();
       if (Date.now() - agent.idleSince < this.#idle)
         return result = { text: "The learner has not answered yet. Call lesson_next again now. A later result says when to end your turn." };
       return { text: "The learner is away. End your turn without a message. Their next answer will start a new turn." };
     } finally {
-      if (result?.request || result?.workers) agent.idleSince = undefined;
       const { idleSince } = agent;
       this.#state(agent, !result ? "away" : idleSince ? "listening" : "working");
       if (!result) agent.idleSince = undefined;
@@ -290,7 +307,10 @@ export class Relay {
   }
 
   #deliver(client, lane) {
-    if (lane.client !== client) Object.assign(lane, { client, seen: [] });
+    const agent = this.#clients.get(client);
+    // An agent that comes back from another lesson gets this one in full, so it can't mix them up.
+    if (lane.client !== client || lane.kind === "main" && agent && agent.lesson !== lane.id) Object.assign(lane, { client, seen: [] });
+    if (lane.kind === "main" && agent) agent.lesson = lane.id;
     const { request } = lane;
     const prints = request.messages.map(fingerprint);
     let common = 0;
@@ -305,7 +325,7 @@ export class Relay {
     ].join("\n\n");
     lane.touched = Date.now();
     this.#changed();
-    return { request: request.id, kind: lane.kind, text: this.#page(client, lane, 0), images };
+    return { request: request.id, kind: lane.kind, ...(lane.kind === "main" ? { lesson: lane.id } : {}), text: this.#page(client, lane, 0), images };
   }
   #page(client, lane, offset) {
     // Offsets count characters. encodeInto stops before a character that doesn't fit.
@@ -357,7 +377,10 @@ export class Relay {
   #halt(lane, reason) {
     lane.stopped = reason;
     lane.request?.reject(new Error(reason));
+    this.#forget(lane);
   }
+  /** Nobody announces the end of a single plugin request. */
+  #forget(lane) { if (!lane.known && lane.kind !== "main") this.#close(lane); }
   #close(lane) {
     if (!lane) return;
     lane.closed = true;
@@ -379,7 +402,7 @@ export class Relay {
     this.#changed();
   }
   #save() {
-    writeFileSync(this.#file + ".tmp", JSON.stringify(this.#automation));
+    writeFileSync(this.#file + ".tmp", JSON.stringify({ choices: this.#automation, threads: Object.fromEntries(this.#owners) }));
     renameSync(this.#file + ".tmp", this.#file);
     this.#changed();
   }
