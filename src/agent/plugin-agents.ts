@@ -185,7 +185,8 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 	const nativeOwner = (s: Session) => JSON.stringify(["plugin-agent", deps.store.resumeNamespace, s.record.definitionId, s.record.id]);
 	const nativeHistory = (s: Session) => !!s.record.antigravityResume || s.record.messages.some(message => message.role === "assistant" && message.provider === ANTIGRAVITY_PROVIDER);
 	const nativePending = (s: Session) => {
-		if (!s.record.pending.length) return false;
+		// In T3 every model is the T3 agent. It answers from the saved messages, not from the other provider's session.
+		if (fixedModel.current || !s.record.pending.length) return false;
 		const pose = s.record.messages.findLast(message => message.role === "assistant" && message.stopReason === "toolUse");
 		return pose?.role === "assistant" && pose.provider === ANTIGRAVITY_PROVIDER;
 	};

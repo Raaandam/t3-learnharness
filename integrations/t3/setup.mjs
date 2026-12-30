@@ -85,9 +85,9 @@ function importData(given) {
 }
 function copyData(from, copy) {
   // Keys and sign-ins stay where they are, also those of plugins. T3's agents do the work here.
-  const secret = /^(\.?auth\.json.*|(.*-|\.)?credentials\.json.*)$/, local = /^(debug|t3-.*)$/;
+  const secret = /^(\.?auth\.json.*|(.*-|\.)?credentials\.json.*)$/i, local = /^(debug|t3-.*)$/;
   // Linked files are copied too, so that nothing here changes the original. A link can hide a key file under another name, or lead nowhere.
-  cpSync(from, copy, { recursive: true, dereference: true, filter: file => existsSync(file) && ![file, realpathSync(file)].some(name => secret.test(path.basename(name))) && (path.dirname(file) !== from || !local.test(path.basename(file))) });
+  cpSync(from, copy, { recursive: true, dereference: true, filter: file => existsSync(file) && ![file, realpathSync(file)].some(name => secret.test(path.basename(name))) && !local.test(path.relative(path.toNamespacedPath(from), path.toNamespacedPath(file))) });
   // The copied choices name models of other providers, so the T3 agent takes their place.
   const settings = readJson(path.join(copy, "settings.json"));
   if (settings) {

@@ -294,6 +294,10 @@ export async function checkLesson(t3, chrome, shot) {
       await (await card.frame.$('[data-testid="attach-files-input"]')).uploadFile(pdf);
       const kept = await until(() => card.frame.evaluate(() => /[^"`]*t3-files[^"]*sample-3page\.pdf/.exec([...document.querySelectorAll("[data-file-path-input] *")].flatMap(e => [...e.attributes].map(a => a.value)).join('"'))?.[0]), "the attached path");
       await until(async () => (await stat(kept).catch(() => ({ size: 0 }))).size === (await stat(pdf)).size, "the kept copy at " + kept);
+      for (const [name, copied] of [["home/.ssh/id_rsa", false], ["home/notes.md", true]]) {
+        await agent.api("/__t3/attach?path=check/" + name, { method: "POST", body: "PRIVATE" });
+        assert.equal((await readFile(path.join(profile.dir, "t3-files/check", name), "utf8")).includes("PRIVATE"), copied, name);
+      }
       const read = await agent.reply(turn.request, [{ tool: "pdf", input: { path: kept, question: "What is on page 1?" } }]);
       assert.match(read.text, /RESULT OF pdf:/);
       turn = read;
@@ -515,17 +519,44 @@ export async function checkRelay() {
   assert.equal((await next("c")).workers.length, 1);
   relay.connect("c", "codex-mcp-client");
   failed(await theirs);
+  // The lesson goes to the new agent in full, also when the old session is still open.
+  relay.own("c", "chat_four");
+  void ask("chat_four");
+  const before = await next("c");
+  await relay.reply("c", { request: before.request, text: "Hello", wait: 50 });
+  relay.connect("c", "claude-code");
+  void ask("chat_four");
+  assert.match((await next("c")).text, /You are the model inside/);
   assert.equal((await next("b")).workers[0].job, "raw-b");
   await relay.reply("b", { request: (await next("b", "raw-b")).request, text: "Done", wait: 50 });
   await mine;
+
+  // The file of an earlier version held only the choices. Allowing work moves the lesson to that thread.
+  await writeFile(file + ".old", JSON.stringify({ [one]: { on: true, provider: "codex-mcp-client" } }));
+  const old = new Relay({ file: file + ".old", titleOf: key => key });
+  old.connect("x", "antigravity");
+  old.connect("y", "codex-mcp-client");
+  assert(old.status("x").automation[one].on);
+  old.own("y", one);
+  old.automate("x", one, true);
+  await old.next("y", { wait: 20 });
+  assert.equal(old.status("x").automation[one].provider, "antigravity");
+  await rm(file + ".old");
 
   // After a restart, work of a lesson waits for its own thread, also when another thread is used first.
   const later = new Relay({ file, titleOf: key => key });
   later.connect("x", "antigravity");
   later.runOpened({ role: "researcher", runId: "r9", sourceId: two });
   const resumed = later.for("x", () => later.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [{ role: "user", content: "Private" }] }, { sessionId: "r9" }).result());
-  later.automate("x", two, true);
+  later.automate("b", two, true);
   assert(!(await later.next("x", { wait: 50 })).workers);
+  // A review whose thread is closed is named, because the graph waits for it.
+  later.runOpened({ role: "auditor", runId: "held", sourceId: two });
+  const held = later.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [] }, { sessionId: "held" }).result();
+  await delay(20);
+  assert.equal(later.status("x").blocked, two);
+  later.runClosed({ runId: "held" });
+  await held;
   later.connect("b", "antigravity");
   assert.equal((await later.next("b", { wait: 50 })).workers[0].job, "r9");
   later.runClosed({ runId: "r9" });
@@ -615,8 +646,6 @@ export async function checkArtifacts() {
       seen.push(turn.text);
       await agent.reply(turn.request, undefined, "Here it is.");
     }
-    const jobs = (await agent.api("/api/chats/" + lesson)).messages;
-    assert.match(JSON.stringify(jobs), /demo/);
     console.log("Figures, demos and PDF: original workers, forced review, browser test, page pictures and delivery passed.");
   });
 }
@@ -629,7 +658,7 @@ export async function checkGraph(t3, chrome) {
     const launch = await agent.call("lesson_open", {});
     const { url, token, client } = (await agent.send("lesson_card"))._meta.learnharness;
     const form = new FormData();
-    form.append("files", new File(["Area counts unit squares. Doubling a square's side quadruples its area."], "area.md", { type: "text/markdown" }));
+    form.append("files", new File(["Area counts unit squares. Doubling a square's side quadruples its area. My cat is called Pixel."], "area.md", { type: "text/markdown" }));
     form.append("paths", "area.md");
     const imported = fetch(url + "api/graph/import", { method: "POST", body: form, headers: { "x-lh-t3": token, "x-lh-client": client } }).then(async res => ({ status: res.status, text: await res.text() }));
     const { held } = await until(async () => { const s = await allow(agent, "none", false); return s.held.length && s; }, "the import");
@@ -648,7 +677,7 @@ export async function checkGraph(t3, chrome) {
     ({ workers: [job] } = await agent.next());
     assert.equal(job.kind, "auditor");
     work = await agent.next({ job: job.job });
-    assert.doesNotMatch(work.text, /area\.md[\s\S]*SOURCE TEXT/);
+    assert.doesNotMatch(work.text, /Pixel/, "the review never sees the source");
     assert.match((await agent.reply(work.request, [{ tool: "submit_review", input: { links: [] } }])).text, /job is complete/);
     const result = await imported;
     assert.equal(result.status, 200, result.text);

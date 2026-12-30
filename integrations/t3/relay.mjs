@@ -88,11 +88,10 @@ export class Relay {
     this.#limit = limit;
     this.#silent = silentMs;
     this.#idle = idleMs;
-    try {
-      const { choices, threads } = JSON.parse(readFileSync(file, "utf8"));
-      this.#automation = choices;
-      this.#owners = new Map(Object.entries(threads));
-    } catch (error) { if (error.code !== "ENOENT") throw error; }
+    let saved = {};
+    try { saved = JSON.parse(readFileSync(file, "utf8")); } catch { /* no choices yet */ }
+    this.#automation = saved.threads ? saved.choices : saved; // earlier versions kept only the choices
+    this.#owners = new Map(Object.entries(saved.threads ?? {}));
     this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
   }
 
@@ -102,7 +101,7 @@ export class Relay {
   // What LearnHarness calls.
 
   stream = (model, context, options) => {
-    const faux = createFauxCore({});
+    const faux = createFauxCore({ provider: model.provider, api: model.api });
     faux.appendResponses([() => this.#ask(context.messages, options)]);
     return faux.streamSimple(model, context, options);
   };
@@ -157,14 +156,18 @@ export class Relay {
     }
     this.#suits(key, client);
   }
-  /** A card or panel shows this lesson. That moves the lesson only if its thread is not there. */
-  show(client, key) { if (!this.#clients.has(this.#owners.get(key))) this.own(client, key); }
+  /** A card or panel shows this lesson. Only looking never takes it from a thread that is there or from another provider. */
+  show(client, key) {
+    const choice = this.#automation[key];
+    if (!this.#clients.has(this.#owners.get(key)) && !(choice?.on && choice.provider && choice.provider !== this.#names.get(client))) this.own(client, key);
+  }
   /** Ask this thread's agent to do something outside the lesson. */
   note(client, text) {
     this.#notes.set(client, { id: randomUUID(), text });
     this.#changed();
   }
   automate(client, key, on) {
+    if (on && /^chat_/.test(key)) this.own(client, key); // the helpers start in the thread where the learner allowed them
     if (on) this.#automation[key] = { on: true, provider: this.#names.get(client) };
     else this.#off(key, OFF, false);
     this.#save();
@@ -176,7 +179,9 @@ export class Relay {
     // What the conversation's agent has to do next. Helpers that run need nothing from it.
     const ready = [...this.#waiting(client).filter(l => l.kind === "main"), ...this.#startable(client)].map(l => l.request.id);
     if (this.#notes.has(client)) ready.unshift(this.#notes.get(client).id);
-    return { agent: name, state, since, connected: this.#clients.has(client),
+    // The graph work of every lesson waits for a review, also for one whose thread is closed.
+    const review = [...this.#lanes.values()].find(l => l.role === "auditor" && l.request && !this.#clients.has(this.#clientOf(l)));
+    return { agent: name, state, since, blocked: review && (sharedTitle(review.key) ?? this.#titleOf(review.key)), connected: this.#clients.has(client),
       ready, automation: this.#automation, shared: Object.entries(SHARED).map(([kind, title]) => [kind + ":" + name, "for " + title]),
       held: Object.entries(held).map(([key, count]) => ({ key, count, title: sharedTitle(key) ?? this.#titleOf(key) })) };
   }
@@ -191,8 +196,14 @@ export class Relay {
   connect(id, name) {
     const agent = this.#clients.get(id) ?? { id, state: "away", since: Date.now(), sessions: 0 };
     this.#clients.set(id, Object.assign(agent, { sessions: agent.sessions + 1 }));
-    if (this.#names.get(id) !== name) for (const lane of this.#lanes.values()) if (lane.shared && (lane.client ?? lane.from) === id) {
-      if (lane.issued) this.#halt(lane, "This T3 thread changed its provider.");
+    const changed = this.#names.get(id) !== name;
+    if (changed) Object.assign(agent, { lesson: undefined, era: Symbol() }); // era ends what the old agent still waits for
+    for (const lane of this.#lanes.values()) {
+      if (lane.shared) lane.from ??= id; // it started before any thread was there
+      if ((lane.client ?? lane.from) !== id) continue;
+      if (changed) lane.seen = []; // the new agent knows nothing yet
+      if (!lane.shared) continue;
+      if (changed && (lane.issued || lane.role === "auditor")) this.#halt(lane, "This T3 thread changed its provider.");
       lane.key = lane.shared + ":" + name;
     }
     this.#names.set(id, name);
@@ -221,7 +232,8 @@ export class Relay {
     this.#state(agent, "listening");
     let result;
     try {
-      result = await this.#until(() => this.#pick(client), wait, signal);
+      const { era } = agent;
+      result = await this.#until(() => agent.era === era ? this.#pick(client) : { text: "Another agent works in this thread now. End your turn." }, wait, signal);
       if (result) {
         agent.idleSince = undefined;
         return result;

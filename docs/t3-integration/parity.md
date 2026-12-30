@@ -71,7 +71,7 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | Settings, themes, layouts, shortcuts | Original | |
 | Open the plugins folder, downloads, external links | Adapted | Through the local server or T3 |
 | Model choice for each role | Adapted | The T3 thread's model does all roles. Choose it in T3. |
-| Cost meter | Adapted | T3 agents have no price per request, so no cost is shown |
+| Cost meter | Adapted | T3 agents have no price per request, so no cost is shown. Token counts are estimates. |
 | API keys and other model providers | Left out on purpose | The goal is to use the T3 subscription only. The settings don't show them, the server refuses their keys, and a model saved in a lesson, a setting or a plugin is replaced by the T3 agent. Keys for search and speech services still work. The normal app has them. |
 | App updater, system menus, tray | Not possible in T3 | They belong to the desktop program. `git pull` and `npm run t3:setup` update this version. |
 

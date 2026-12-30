@@ -7,6 +7,7 @@ import { processImage, type ProcessImageResult } from "../image-processing/index
 import { Type } from "typebox";
 import { APP_IDENTITY, piEngineFor, type PiEngine, type ThinkingLevel } from "../models.ts";
 import { ANTIGRAVITY_PROVIDER } from "../antigravity/constants.ts";
+import { t3Host } from "../t3.ts";
 import { closeLiveAcpSession, commitLiveAcpSession, type RunAcpBinary } from "../antigravity/acp-agent.ts";
 import { providerEventObserver, type ProviderEventObserver } from "../provider-events.ts";
 import { backgroundCaptureStream, createBackgroundCapture, type BackgroundCapture } from "../background-capture.ts";
@@ -215,7 +216,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	const pdf = input.pdf;
 	const maxIterations = opts.maxIterations;
 
-	const reason = headless.unavailableReason();
+	const reason = t3Host() ? null : headless.unavailableReason(); // figures need no browser, and T3 users may have none
 	if (reason) {
 		return { svg: "", notes: `FAILED: ${reason}` };
 	}

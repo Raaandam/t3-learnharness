@@ -44,7 +44,7 @@ They use T3's own card code and its sandbox in headless Chrome, with scripted ag
 
 | Check | What it proves |
 |---|---|
-| `checkLesson` | Card, original question controls, grading, refused tools, side question without spoilers, dismissal, pictures, attachments, small and large exports, wake-up, resume |
+| `checkLesson` | Card, original question controls, grading, refused tools, side question without spoilers, dismissal, pictures, attachments, copies without key files, small and large exports, wake-up, resume |
 | `checkPanel` | One-time link, reload, answers, restart of a T3 session, dictation with a microphone and a transcription server |
 | `checkBackground` | Permission per lesson, original worker, delivery to the teacher, usage limit, change of provider |
 | `checkArtifacts` | Figure, demo and PDF workers, forced visual check, demo test in a browser, text and pictures of PDF pages |

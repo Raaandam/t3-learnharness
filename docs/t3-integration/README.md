@@ -77,7 +77,7 @@ LearnHarness keeps every decision it makes today: which role is active, which to
 
 ### Changes to original files
 
-Sixteen files, including two lines in the main README: 122 added lines and 16 removed. None of them changes the normal app.
+Seventeen files, including two lines in the main README: 126 added lines and 18 removed. None of them changes the normal app.
 
 | File | Change |
 |---|---|
@@ -85,6 +85,7 @@ Sixteen files, including two lines in the main README: 122 added lines and 16 re
 | `src/agent/models.ts` | Registers that provider |
 | `src/core/settings-resolution.ts`, `src/server/plugin-inference.ts` | Let T3 set one model for every role, lesson and plugin, whatever a saved setting names |
 | `src/agent/background-capture.ts`, `src/agent/subagents/pi-run.ts`, `src/agent/plugin-agents.ts`, `src/server/compaction.ts` | Tell the relay when a background run starts and ends, which lesson it belongs to, and whether the lesson waits for it |
+| `src/agent/subagents/visual-maker.ts` | Lets T3 make figures on a PC without Chrome |
 | `src/agent/subagents/extraction.ts` | Says in the graph that background work is off |
 | `src/agent/tools/fs-shared.ts` | Keeps the lesson's file tools away from the local server's token |
 | `components/settings/keys-section.tsx` | Hides the model providers in T3 |
