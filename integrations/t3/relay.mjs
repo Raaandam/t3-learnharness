@@ -290,8 +290,10 @@ export class Relay {
   }
   #page(lane, offset) {
     const end = offset + PAGE;
+    // Some agents keep only the end of a long result, so the ID comes again here.
     return lane.output.slice(offset, end) + (end < lane.output.length
-      ? "\n\n[Incomplete. Call lesson_read with offset " + end + " before you reply.]" : "");
+      ? "\n\n[Incomplete. Call lesson_read with request " + lane.request.id + " and offset " + end + " before you reply.]"
+      : "\n\n[End of request " + lane.request.id + ". Answer it with lesson_reply.]");
   }
 
   #lane(client, job) {

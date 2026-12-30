@@ -44,5 +44,9 @@ console.log("Source checks passed. App capture present on Codex and Claude, abse
 const checks = await import("./check.mjs");
 const shot = process.argv.find(a => a.startsWith("--screenshot="))?.slice(13);
 const only = process.argv.find(a => a.startsWith("--only="))?.slice(7).split(",");
-await Promise.all(Object.entries(checks).filter(([name]) => /^check[A-Z]/.test(name) && (!only || only.includes(name)))
-  .map(([, check]) => check(t3, chrome, shot)));
+// Each check runs its own server and browser. More than two at a time makes slow PCs time out.
+const waiting = Object.entries(checks).filter(([name]) => /^check[A-Z]/.test(name) && (!only || only.includes(name)));
+const work = async () => { for (let next; (next = waiting.shift());) await next[1](t3, chrome, shot); };
+const failed = (await Promise.allSettled([work(), work()])).filter(r => r.status === "rejected");
+for (const { reason } of failed) console.error(reason);
+process.exitCode = failed.length ? 1 : 0;

@@ -1,6 +1,7 @@
 // Builds the original LearnHarness app for the T3 lesson card. Next.js is not needed.
 // Run it with npm run t3:build, which prepares the plugins first.
 import { glob, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
@@ -67,6 +68,7 @@ async function buildClient() {
 /** The fonts next/font would add. Without a connection the card uses system fonts. */
 async function fonts() {
   const agent = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36" };
+  setDefaultAutoSelectFamilyAttemptTimeout(2000); // the original app does this too, for slow connections
   try {
     const css = await (await fetch("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@100..800&family=Source+Sans+3:ital,wght@0,200..900;1,200..900&display=swap",
       { headers: agent, signal: AbortSignal.timeout(20_000) })).text();

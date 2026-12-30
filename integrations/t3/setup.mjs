@@ -52,7 +52,7 @@ function installed(dir) {
   const wanted = readJson(path.join(dir, "package-lock.json")).packages;
   const present = readJson(path.join(dir, "node_modules", ".package-lock.json"))?.packages;
   return !!present && Object.entries(wanted).every(([name, { version, optional, peer, link }]) =>
-    !name.startsWith("node_modules/") || optional || peer || (link ? present[name]?.link : present[name]?.version === version));
+    !name.startsWith("node_modules/") || optional || peer || (link ? !!present[name] : present[name]?.version === version));
 }
 const plugins = path.join(root, "plugins");
 const pluginFolders = readdirSync(plugins).map(name => path.join(plugins, name)).filter(dir => existsSync(path.join(dir, "package-lock.json")));

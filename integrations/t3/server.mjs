@@ -2,14 +2,13 @@
 // host.mjs, which runs the original LearnHarness code.
 import http from "node:http";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { startHost } from "./start.mjs";
 
 const here = file => fileURLToPath(new URL(file, import.meta.url));
 const dataDir = process.env.LH_T3_DATA_DIR ?? here("./data/app");
@@ -55,11 +54,7 @@ async function join() {
 let session;
 const connect = () => session ??= (async () => {
   try { return await join(); } catch { /* not running yet */ }
-  mkdirSync(dataDir, { recursive: true });
-  const log = openSync(path.join(dataDir, "t3-host.log"), "a");
-  spawn(process.execPath, [here("./host.mjs"), dataDir, String(port)],
-    { detached: true, windowsHide: true, stdio: ["ignore", log, log] }).unref();
-  closeSync(log);
+  await startHost(dataDir, port);
   for (const deadline = Date.now() + 60_000; ;) {
     await new Promise(resolve => setTimeout(resolve, 250));
     try { return await join(); } catch (error) {
@@ -100,9 +95,10 @@ tool("lesson_open", "Open LearnHarness in T3. Give a topic to start a new lesson
   { topic: z.string().trim().min(1).max(4000).optional(), mode: z.enum(["teach", "practice"]).optional(), lesson: z.string().max(100).optional() },
   { ...write, _meta: { ui: { resourceUri: uri }, "ui/resourceUri": uri } }, async input => {
     const { path, title, lesson, panel } = await ask("open", input);
-    return { content: [{ type: "text", text: "LearnHarness is ready" + (title ? " at \"" + title + "\"" : "") + (lesson ? ", lesson " + lesson : "") + ". " +
-      (showsCards() ? "The learner uses it in the card." : openPanel(panel)) + " Now call lesson_next." }],
-      structuredContent: { card: randomUUID(), path } };
+    const next = "LearnHarness is ready" + (title ? " at \"" + title + "\"" : "") + (lesson ? ", lesson " + lesson : "") + ". " +
+      (showsCards() ? "The learner uses it in the card." : openPanel(panel)) + " Now call lesson_next.";
+    // Codex and Claude Code read only the structured part. The card reads card and path.
+    return { content: [{ type: "text", text: next }], structuredContent: { next, card: randomUUID(), path } };
   });
 tool("lesson_panel", "Show LearnHarness in T3's browser panel instead of the card, for example for voice input. Use it when the learner asks for the panel.",
   { lesson: z.string().max(100).optional() }, write, async input => answer({ text: openPanel((await ask("open", input)).panel) + " Now call lesson_next." }));

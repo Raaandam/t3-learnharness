@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -31,7 +32,7 @@ class Session {
     const session = new Session();
     session.mcp = new Client({ name, version: "1" });
     session.profile = profile;
-    await session.mcp.connect(new StdioClientTransport({ command: process.execPath, stderr: "inherit",
+    await session.mcp.connect(new StdioClientTransport({ command: process.execPath, stderr: "inherit", cwd: tmpdir(),
       args: [fileURLToPath(new URL("server.mjs", import.meta.url))],
       // A key on this PC must never reach LearnHarness.
       env: { ...process.env, GEMINI_API_KEY: "must-stay-unused", T3CODE_THREAD_ID: thread, LH_T3_DATA_DIR: profile.dir, LH_T3_PORT: String(profile.port), LH_T3_WAIT_MS: "4000" } }));
@@ -45,7 +46,7 @@ class Session {
     const [head, ...rest] = first.text.split("\n\n");
     const state = head.startsWith("{") ? JSON.parse(head) : {};
     let text = head.startsWith("{") ? rest.join("\n\n") : first.text;
-    for (let page; state.request && (page = /\n\n\[Incomplete\. Call lesson_read with offset (\d+) before you reply\.\]$/.exec(text));) {
+    for (let page; state.request && (page = /\n\n\[Incomplete\. Call lesson_read with request [\w-]+ and offset (\d+) before you reply\.\]$/.exec(text));) {
       const next = await this.send("lesson_read", { request: state.request, offset: Number(page[1]) });
       text = text.slice(0, page.index) + next.content[0].text.split("\n\n").slice(1).join("\n\n");
     }
@@ -384,7 +385,8 @@ export async function checkPanel(t3, chrome) {
 
 /** A lesson that has reached the teacher, without the card. */
 async function lessonWith(agent, topic) {
-  const { path: place } = (await agent.call("lesson_open", { topic })).raw.structuredContent;
+  const { path: place, next } = (await agent.call("lesson_open", { topic })).raw.structuredContent;
+  assert.match(next, /call lesson_next/, "Codex and Claude Code read only the structured part");
   const lesson = /chat_\w+/.exec(place)[0];
   void say(agent, lesson, { type: "text", text: topic });
   let turn = await agent.say(await agent.main(), [{ tool: "probe_done", input: { assessment: { strands: [{ strand: "Area", assessment: "Counts unit squares" }] } } }]);
