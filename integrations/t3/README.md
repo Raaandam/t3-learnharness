@@ -1,54 +1,84 @@
-# LearnHarness lessons in T3 Code
+# LearnHarness in T3 Code
 
-This MCP server runs LearnHarness lessons inside a T3 conversation on Codex or Claude Code. T3 Code itself is unmodified. The current T3 agent writes each teaching step. LearnHarness validates the step, grades answers and saves the lesson. The lesson card uses the original question and practice controls.
+Learn with the original LearnHarness app inside a T3 Code conversation. The agent of that conversation (Codex, Claude Code or Antigravity) does the thinking on the subscription you already use in T3. T3 Code stays unmodified, and you need no API key.
 
-## Use it
+## Install
 
-1. Build the card with `node scripts/phase2-build.mjs --lesson`. Build it again after you change a component or a `.jsx` file here.
-2. Register `node integrations/t3/server.mjs` as an MCP server for this project in T3.
-3. Start a new T3 thread in this project and ask: "Use LearnHarness to teach me how area scales."
+You need:
 
-An open thread keeps the server version it started with.
+- T3 Code, with at least one of Codex, Claude Code or Antigravity signed in
+- Git and Node.js with npm. If your Node is older than 22.19, setup adds a private copy of Node 26 inside this folder.
+- About 3 GB of free disk space, on a drive where this folder can stay
+- Optional: Chrome, Edge or Chromium, so that the agent can test the demos it builds
 
-Lessons are saved in `integrations/t3/data`. This is a test profile. It does not read or change lessons from the LearnHarness app.
-
-## Background work
-
-Background work is off until the learner turns it on in the lesson card. It then stays on for that lesson. T3 may still ask for its own permissions.
-
-| Job | Starts when | Subagents |
-|---|---|---|
-| Extraction, then review | About 4,096 tokens of teaching are not in the knowledge graph, or the learner presses "Extract now" | Two. The reviewer never sees the lesson. |
-| Research | The teacher or prober asks for it | One |
-| PDF reading | The teacher or prober asks for it | One |
-| Figure, including marks on an image or PDF page | The teacher asks for it | One |
-| Interactive demo | The teacher asks for it | One |
-
-The T3 agent calls `lesson_workers` and starts one native subagent per job. Each subagent calls `worker_start`, `worker_tool` and `worker_finish`. `worker.mjs` runs the original LearnHarness worker loop and puts the subagent in the place of the model call. The original prompts, tools, validation and forced checks still apply.
-
-Background work stops for the lesson when:
-
-- the learner turns it off
-- a worker reports a usage limit, a cancellation or an unavailable provider
-- a running worker is silent for 10 minutes, which is how a cancelled subagent looks to the server
-- another provider resumes the lesson
-
-The server sees the provider, not the account. It cannot detect a switch between two accounts on the same provider.
-
-A failed job is retried once. Results wait until the teacher's next step, so they never replace a question the learner is answering.
-
-## Differences from the original workers
-
-- Demos must keep everything inline. T3 blocks network access inside the card, so the demo test applies the same rule.
-- Demos are tested in an installed Chrome. The original helper would download Electron.
-- Without a search key, the research worker uses the T3 agent's own web search.
-- Worker token usage is not recorded, because T3 does not report it to MCP servers.
-
-## Checks
-
-```
-node integrations/t3/check-workers.mjs [consent] [graph] [artifacts] [files]
-node scripts/phase2-host-probe.mjs <T3 clone> <headless Chrome> <Effect node_modules> --lesson
+```bash
+git clone https://github.com/Raaandam/learnharness-t3.git
+cd learnharness-t3
+npm run t3:setup
 ```
 
-Both run offline and use no model. Set `CHROME_PATH` if Chrome is not in its default folder.
+Setup takes about six minutes. It installs LearnHarness and its five core plugins, builds the app, starts it once to test it, and prints one sentence. Paste that sentence into any T3 thread. It tells the agent to register the MCP server `learnharness`. You can also add the printed command yourself under Settings → Tools → MCP servers.
+
+Then start a **new** thread in any project and write, for example:
+
+> Teach me why a square's area grows by four when its side doubles. Use LearnHarness.
+
+### Bring your existing lessons
+
+```bash
+npm run t3:setup -- --import
+```
+
+This copies the lessons, knowledge graph, settings and plugins of an installed LearnHarness into the T3 version. The original stays as it is. Keys and sign-ins are not copied. If LearnHarness keeps its data somewhere else, name the folder with `--import=<folder>`.
+
+### Update
+
+```bash
+git pull
+npm run t3:setup
+```
+
+Start a new thread afterwards. T3 remembers a server's tools and refreshes the list on the first call, so if an update changed the tools, the first thread can still see the old ones. A second new thread sees the current ones.
+
+## Use
+
+| Agent | Where the app appears |
+|---|---|
+| Codex, Claude Code | In a card in the conversation. "Full screen" enlarges it. "Browser panel" moves it to T3's browser panel. |
+| Antigravity | In T3's browser panel, because T3 has no cards for Antigravity |
+
+Everything happens in the app: questions, confidence, thinking fields, side questions, practice, the graph and the settings. The agent waits for your answers. If you stay away for about ten minutes, it ends its turn. In a card, your next answer asks T3 to continue. T3 may ask you to confirm that. In the browser panel, write "continue" in the thread.
+
+**Background work.** Research, figures, demos, PDF reading and the knowledge graph need helper agents. They start only after you tick "Background work in this lesson". The choice belongs to one lesson and one provider. LearnHarness turns it off when a helper reaches a usage limit, is cancelled, or stops responding, and when another provider opens the lesson. It never switches to another provider.
+
+**Voice.** T3's card has no microphone, so use "Browser panel" for dictation. T3 asks for the microphone once. Choose a speech service, or the local Parakeet model, in the LearnHarness settings.
+
+**Files.** The paperclip and drag and drop accept files and folders. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in its data folder.
+
+**Several threads.** All threads share one local server and one set of lessons. To continue an old lesson, open it from the home screen, or ask the agent to list your lessons.
+
+## Your data
+
+Lessons are in `integrations/t3/data/app`, in the same file format as the original app. Back up that folder to back up everything. To use another folder, set `LH_T3_DATA_DIR` in the MCP server's environment and when you run setup.
+
+The server listens on this computer only, on port 47930, and every request needs a private token. If another program uses that port, set `LH_T3_PORT` in the MCP server's environment. The server starts with the first lesson and ends a minute after the last T3 session closes.
+
+LearnHarness never sees your provider login. API keys in your environment are ignored. Web search uses the agent's own search, or a search service you add in the settings.
+
+## Differences from the desktop app
+
+| Difference | Reason |
+|---|---|
+| Replies appear when the agent finishes them, not word by word | T3 agents answer through a tool call |
+| No app updater, system menus or tray | They belong to the desktop program. Use the update steps above. |
+| Attachments are copies | A page in T3 can't see file paths |
+| No choice of model inside LearnHarness | The T3 thread's model does the work. Choose it in T3. |
+
+## If something goes wrong
+
+- **The agent doesn't know LearnHarness.** Check Settings → Tools → MCP servers, then start a new thread.
+- **"This card is no longer connected" or "LearnHarness stopped".** Send any message in the thread, then press "Try again".
+- **The app doesn't open.** Read `integrations/t3/data/app/t3-host.log`.
+- **Setup stops.** Run it again. It continues with the steps that are missing.
+
+How it works, what was tested and the state of every feature: [docs/t3-integration](../../docs/t3-integration/README.md).

@@ -1,0 +1,50 @@
+name: T3 integration
+
+on:
+  push:
+    paths: ["integrations/t3/**", "src/**", "app/**", "components/**", "plugins/**", "package-lock.json", ".github/workflows/t3.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: t3-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # What a new user does, with a Node.js that is too old for LearnHarness.
+  install:
+    name: Install (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+      - run: npm run t3:setup
+      - name: Setup again changes nothing
+        run: npm run t3:setup
+
+  checks:
+    name: Lesson checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+      - run: npm run t3:setup
+      - run: node integrations/t3/regression.mjs
+      - name: Get the T3 Code source these checks use
+        run: |
+          git clone --quiet --filter=blob:none --no-checkout https://github.com/pingdotgg/t3code.git "$RUNNER_TEMP/t3code"
+          npm install --prefix "$RUNNER_TEMP/deps" --no-audit --no-fund effect@4.2.2
+      - run: node integrations/t3/test.mjs "$RUNNER_TEMP/t3code" "$(which google-chrome)" "$RUNNER_TEMP/deps/node_modules"

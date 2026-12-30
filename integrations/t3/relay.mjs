@@ -5,7 +5,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
-const PAGE = 10000;
+// How much an agent gets at once. Antigravity moves anything above 10,240 bytes to a file.
+const pageOf = name => /codex|claude/i.test(name) ? 30_000 : 9000;
 const BETWEEN = 8000; // time an agent may take to call lesson_next again
 const MINUTE = 60_000;
 // Work that belongs to no lesson shares one choice per kind.
@@ -225,7 +226,7 @@ export class Relay {
     const lane = [...this.#lanes.values()].find(l => l.request?.id === request && this.#clientOf(l) === client);
     if (!lane?.output) throw new Error("This request no longer needs an answer.");
     lane.touched = Date.now();
-    return { request, text: this.#page(lane, offset) };
+    return { request, text: this.#page(client, lane, offset) };
   }
 
   /** A worker could not finish. */
@@ -286,10 +287,10 @@ export class Relay {
     request.taken = true;
     lane.touched = Date.now();
     this.#changed();
-    return { request: request.id, kind: lane.kind, text: this.#page(lane, 0), images };
+    return { request: request.id, kind: lane.kind, text: this.#page(client, lane, 0), images };
   }
-  #page(lane, offset) {
-    const end = offset + PAGE;
+  #page(client, lane, offset) {
+    const end = offset + pageOf(this.#clients.get(client)?.name);
     // Some agents keep only the end of a long result, so the ID comes again here.
     return lane.output.slice(offset, end) + (end < lane.output.length
       ? "\n\n[Incomplete. Call lesson_read with request " + lane.request.id + " and offset " + end + " before you reply.]"
