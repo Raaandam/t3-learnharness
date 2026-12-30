@@ -1,6 +1,7 @@
 // Puts T3 agents in the place of a model API. The original LearnHarness code makes a model
 // request, the relay hands it to an agent through MCP, and the agent's reply goes back as the
 // model's response. LearnHarness still picks the tools, checks every call and grades answers.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
@@ -9,21 +10,24 @@ import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@e
 const pageOf = name => /codex|claude/i.test(name) ? 30_000 : 9000;
 const BETWEEN = 8000; // time an agent may take to call lesson_next again
 const MINUTE = 60_000;
-// Work that belongs to no lesson shares one choice per kind.
+// Work that belongs to no lesson shares one choice per kind and provider.
 const SHARED = { notes: "imported notes", plugins: "plugins" };
+const sharedTitle = key => SHARED[key.split(":")[0]];
 
+const OWN = "Don't use files, a shell or web tools of your own for this. You may only open a file that holds a LearnHarness result or its picture.";
 const GUIDE = {
   main: "You are the model inside the original LearnHarness app. The instructions below define your role for this lesson. " +
     "Answer with lesson_reply: put what the learner should read in text and each tool call in calls. " +
     "Only the tools listed below exist for this lesson. The learner reads your text in the lesson card, so don't repeat it in the T3 chat. " +
-    "Never answer a question for the learner. Don't use files, a shell or web tools of your own for the lesson.",
+    "Never answer a question for the learner. " + OWN,
   side: "You are a LearnHarness helper that answers one side question. Everything you may know about the lesson is below. " +
     "Answer with lesson_reply. Don't look anything up and don't use other tools.",
   worker: "You are a LearnHarness background worker. Everything below comes from the original worker. " +
     "Call its tools through calls in lesson_reply. Send its final message in text. " +
-    "Don't use files, a shell or other tools of your own. Continue until a result says the job is complete.",
+    OWN + " Continue until a result says the job is complete.",
 };
-const RESEARCH = "If web_search reports a missing search key, use your own built-in web search for that query and web_fetch for the pages.";
+const RESEARCH = "One exception: if web_search reports a missing search key, don't report that search is unavailable. " +
+  "Use your own built-in web search for that query and web_fetch for the pages.";
 const COMPLETE = "The job is complete. End your task and reply DONE.";
 
 const encoder = new TextEncoder();
@@ -64,9 +68,11 @@ function describe(message, images) {
 
 export class Relay {
   #file; #titleOf; #silent; #idle;
-  #clients = new Map(); // one per open T3 thread: { id, name, state, since, idleSince, sessions }
+  #clients = new Map(); // one per open T3 thread: { id, state, since, idleSince, sessions }
   #notes = new Map(); // client -> something its agent should do next
-  #owners = new Map(); // lesson or source -> client
+  #names = new Map(); // client -> its provider, also while it is away
+  #owners = new Map(); // lesson -> client
+  #origin = new AsyncLocalStorage(); // the client whose card or panel made the current call
   #last; // the client the learner used last
   #runs = new Map(); // run id -> background run
   #lanes = new Map(); // one conversation with one agent
@@ -84,6 +90,9 @@ export class Relay {
     try { this.#automation = JSON.parse(readFileSync(file, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
     this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
   }
+
+  /** Run what a card or panel asked for. Work without a lesson that starts in it stays with its client. */
+  for(client, work) { return this.#origin.run(client, work); }
 
   // What LearnHarness calls.
 
@@ -103,8 +112,9 @@ export class Relay {
     const lesson = !run && /^chat_/.test(options?.sessionId ?? "") ? options.sessionId : undefined;
     const id = lesson ?? run?.runId ?? options?.sessionId ?? randomUUID();
     let lane = this.#lanes.get(id);
-    if (!lane) this.#lanes.set(id, lane = { id, known: !!run, role: run?.role,
-      key: lesson ?? (/^chat_/.test(run?.sourceId ?? "") ? run.sourceId : run?.sourceId ? "notes" : "plugins"),
+    const from = this.#origin.getStore() ?? this.#last;
+    if (!lane) this.#lanes.set(id, lane = { id, known: !!run, role: run?.role, from,
+      key: lesson ?? (/^chat_/.test(run?.sourceId ?? "") ? run.sourceId : (run?.sourceId ? "notes:" : "plugins:") + this.#names.get(from)),
       kind: lesson ? "main" : run?.role === "sideQuestion" ? "side" : "worker",
       // The learner asked for these, or the lesson can't continue without them, as with a history summary.
       foreground: !!lesson || run?.role === "sideQuestion" || !!run?.foreground, seen: [], touched: Date.now() });
@@ -113,7 +123,7 @@ export class Relay {
     return new Promise((resolve, reject) => {
       if (options?.signal?.aborted) return reject(stopped());
       if (refused) return reject(new Error(refused));
-      const request = { id: randomUUID(), messages, taken: false };
+      const request = { id: randomUUID(), messages };
       const settle = finish => value => {
         if (lane.request === request) lane.request = undefined;
         options?.signal?.removeEventListener("abort", abort);
@@ -134,7 +144,9 @@ export class Relay {
   /** The learner used this thread's card or panel. */
   own(client, key) {
     this.#last = client;
-    if (key) this.#owners.set(key, client);
+    if (!key) return;
+    this.#owners.set(key, client);
+    this.#suits(key, client);
   }
   /** Ask this thread's agent to do something outside the lesson. */
   note(client, text) {
@@ -142,20 +154,20 @@ export class Relay {
     this.#changed();
   }
   automate(client, key, on) {
-    if (on) this.#automation[key] = { on: true, provider: this.#clients.get(client)?.name };
+    if (on) this.#automation[key] = { on: true, provider: this.#names.get(client) };
     else this.#off(key, "You turned background work off.", false);
     this.#save();
   }
   status(client) {
-    const mine = [...this.#lanes.values()].filter(l => l.request && this.#clientOf(l) === client);
-    const { name, state = "away", since } = this.#clients.get(client) ?? {};
+    const { state = "away", since } = this.#clients.get(client) ?? {}, name = this.#names.get(client);
     const held = {};
-    for (const lane of mine) if (!this.#allowed(lane)) held[lane.key] = (held[lane.key] ?? 0) + 1;
-    const ready = mine.filter(l => l.kind === "main" || this.#allowed(l)).map(l => l.request.id);
+    for (const lane of this.#waiting(client)) if (!this.#allowed(lane)) held[lane.key] = (held[lane.key] ?? 0) + 1;
+    // What the conversation's agent has to do next. Helpers that run need nothing from it.
+    const ready = [...this.#waiting(client).filter(l => l.kind === "main"), ...this.#startable(client)].map(l => l.request.id);
     if (this.#notes.has(client)) ready.unshift(this.#notes.get(client).id);
     return { agent: name, state, since, connected: this.#clients.has(client),
-      ready, automation: this.#automation,
-      held: Object.entries(held).map(([key, count]) => ({ key, count, title: SHARED[key] ?? this.#titleOf(key) })) };
+      ready, automation: this.#automation, shared: Object.entries(SHARED).map(([kind, title]) => [kind + ":" + name, "for " + title]),
+      held: Object.entries(held).map(([key, count]) => ({ key, count, title: sharedTitle(key) ?? this.#titleOf(key) })) };
   }
   subscribe(listener) {
     this.#listeners.add(listener);
@@ -167,8 +179,10 @@ export class Relay {
   /** T3 can end a thread's session and start it again later. The thread keeps its ID and its lessons. */
   connect(id, name) {
     const agent = this.#clients.get(id) ?? { id, state: "away", since: Date.now(), sessions: 0 };
-    this.#clients.set(id, Object.assign(agent, { name, sessions: agent.sessions + 1 }));
+    this.#clients.set(id, Object.assign(agent, { sessions: agent.sessions + 1 }));
+    this.#names.set(id, name);
     this.#last ??= id;
+    for (const [key, owner] of this.#owners) if (owner === id) this.#suits(key, id); // the thread can have changed its provider
     this.#changed();
     return () => {
       if (--agent.sessions) return;
@@ -221,7 +235,6 @@ export class Relay {
       { stopReason: calls.length ? "toolUse" : "stop" });
     lane.seen = lane.request.messages.map(fingerprint);
     lane.own = hash(message.content);
-    lane.ended = !calls.length;
     lane.touched = Date.now();
     lane.request.resolve(message);
     return lane.kind === "main" ? this.next(client, { wait, signal }) : this.#follow(client, lane, wait, signal);
@@ -237,7 +250,7 @@ export class Relay {
   /** A worker could not finish. */
   stop(client, job, reason, detail) {
     const lane = this.#lane(client, job);
-    if (reason === "error" || lane.foreground) lane.request?.reject(new Error(detail));
+    if (reason === "error" || lane.foreground) this.#halt(lane, detail);
     else this.#off(lane.key, { quota: "Background work stopped at a usage limit. ", cancelled: "A background worker was cancelled. ",
       provider: "The provider was not available for background work. " }[reason] + detail);
     this.#save();
@@ -250,9 +263,7 @@ export class Relay {
       this.#notes.delete(client);
       return { text: note.text };
     }
-    const mine = [...this.#lanes.values()].filter(l => l.request && this.#clientOf(l) === client);
-    let free = this.#limit() - [...this.#lanes.values()].filter(l => l.issued && !l.foreground).length;
-    const jobs = mine.filter(l => l.kind !== "main" && !l.issued && this.#allowed(l) && (l.foreground || free-- > 0));
+    const jobs = this.#startable(client);
     if (jobs.length) {
       for (const lane of jobs) Object.assign(lane, { issued: true, client, touched: Date.now() });
       return { workers: jobs.map(({ id, role, kind, foreground }) => ({ job: id, kind: kind === "side" ? "side question" : foreground ? "history summary" : role ?? "plugin",
@@ -260,20 +271,22 @@ export class Relay {
           ". Follow what it returns and answer with lesson_reply until a result says the job is complete. Then reply DONE. " +
           "If a call says to end the task, reply with that message." })) };
     }
-    const main = mine.find(l => l.kind === "main");
+    const main = this.#waiting(client).find(l => l.kind === "main");
     return main && this.#deliver(client, main);
+  }
+  #waiting(client) { return [...this.#lanes.values()].filter(l => l.request && this.#clientOf(l) === client); }
+  /** Jobs that may start now, as many as the learner's limit leaves room for. */
+  #startable(client) {
+    let free = this.#limit() - [...this.#lanes.values()].filter(l => l.issued && !l.foreground && !l.stopped).length;
+    return this.#waiting(client).filter(l => l.kind !== "main" && !l.issued && this.#allowed(l) && (l.foreground || free-- > 0));
   }
 
   /** Wait for what the original loop says after a helper's reply. */
   async #follow(client, lane, wait, signal) {
+    // LearnHarness announces every run of several steps. Anything else is a single request of a plugin.
+    if (!lane.known && !lane.request) this.#close(lane);
     const done = () => lane.closed || lane.stopped ? { done: true, text: COMPLETE } : lane.request && this.#deliver(client, lane);
-    // Runs LearnHarness doesn't announce, such as plugin requests, end with a reply that calls no tool.
-    const brief = !lane.known && lane.ended;
-    const result = await this.#until(done, brief ? Math.min(wait, 3000) : wait, signal);
-    if (result) return result;
-    if (!brief) return { text: "The tool is still running. Call lesson_next with job " + lane.id + " now." };
-    this.#close(lane);
-    return { done: true, text: COMPLETE };
+    return await this.#until(done, wait, signal) ?? { text: "The tool is still running. Call lesson_next with job " + lane.id + " now." };
   }
 
   #deliver(client, lane) {
@@ -290,14 +303,13 @@ export class Relay {
       ...(common && common < lane.seen.length ? ["LearnHarness replaced part of the earlier history. What follows takes its place."] : []),
       ...fresh.map(m => describe(m, images)),
     ].join("\n\n");
-    request.taken = true;
     lane.touched = Date.now();
     this.#changed();
     return { request: request.id, kind: lane.kind, text: this.#page(client, lane, 0), images };
   }
   #page(client, lane, offset) {
     // Offsets count characters. encodeInto stops before a character that doesn't fit.
-    const end = offset + encoder.encodeInto(lane.output.slice(offset), new Uint8Array(pageOf(this.#clients.get(client)?.name))).read;
+    const end = offset + encoder.encodeInto(lane.output.slice(offset), new Uint8Array(pageOf(this.#names.get(client)))).read;
     // Some agents keep only the end of a long result, so the ID comes again here.
     return lane.output.slice(offset, end) + (end < lane.output.length
       ? "\n\n[Incomplete. Call lesson_read with request " + lane.request.id + " and offset " + end + " before you reply.]"
@@ -319,30 +331,32 @@ export class Relay {
   }
   #clientOf(lane) {
     const owner = this.#owners.get(lane.key);
-    return (lane.kind === "main" ? owner ?? lane.client : lane.client ?? owner) ?? this.#last;
+    return (lane.kind === "main" ? owner ?? lane.client : lane.client ?? owner) ?? lane.from;
   }
-  #allowed(lane) {
-    if (lane.foreground) return true;
-    const choice = this.#automation[lane.key];
+  #allowed(lane) { return lane.foreground || this.#suits(lane.key, this.#clientOf(lane)); }
+  /** Whether the learner allowed background work, for the provider this client has. */
+  #suits(key, client) {
+    const choice = this.#automation[key], name = this.#names.get(client);
     if (!choice?.on) return false;
-    const name = this.#clients.get(this.#clientOf(lane))?.name;
     if (!name || name === choice.provider) return true;
-    if (!choice.provider) { // chosen while no agent was connected
+    if (!choice.provider) { // chosen before an agent connected
       choice.provider = name;
       this.#save();
       return true;
     }
-    this.#off(lane.key, "Another provider opened this lesson. Turn background work on again to use it.");
+    this.#off(key, "Another provider opened this lesson. Turn background work on again to use it.");
     this.#save();
     return false;
   }
   #off(key, reason, keep = true) {
     this.#automation[key] = { on: false, ...(keep ? { reason } : {}) };
-    // Only stop work that already started, even between two requests. The rest waits for the learner to allow it.
-    for (const lane of this.#lanes.values()) if (lane.key === key && !lane.foreground && lane.issued) {
-      lane.stopped = reason;
-      lane.request?.reject(new Error(reason));
-    }
+    // Only stop work that already started, even between two requests. The rest waits for the learner to allow it,
+    // except a review, because others wait for its lock.
+    for (const lane of this.#lanes.values()) if (lane.key === key && !lane.foreground && (lane.issued || lane.role === "auditor")) this.#halt(lane, reason);
+  }
+  #halt(lane, reason) {
+    lane.stopped = reason;
+    lane.request?.reject(new Error(reason));
   }
   #close(lane) {
     if (!lane) return;

@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
-import { createWriteStream, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { glob, mkdir, readFile } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { Readable } from "node:stream";
@@ -58,8 +58,16 @@ installT3Host(relay);
 lh = await import("../../src/server/index.ts");
 const { configureWorkerRequestAdmission } = await import("../../src/agent/worker-request-admission.ts");
 const { initializePlugins } = await import("../../src/server/plugins.ts");
+const { isKnownAuthKey } = await import("../../src/core/auth-keys.ts");
+const { DICTATION_ENGINES } = await import("../../src/core/dictation.ts");
+const { fixedModel } = await import("../../src/core/settings-resolution.ts");
+const { fileAccessPolicy } = await import("../../src/server/file-access.ts");
+const { setFileAccessPolicy } = await import("../../src/agent/tools/file-access.ts");
 const { headlessOverride, realHeadless, resolveChromeExecutablePath, runDemoOnPage } = await import("../../src/agent/subagents/headless.ts");
 
+// The original only finds Edge on macOS.
+if (process.platform === "win32" && !resolveChromeExecutablePath())
+  process.env.CHROME_PATH = [process.env["PROGRAMFILES(X86)"], process.env.PROGRAMFILES].map(dir => path.join(dir ?? "", "Microsoft/Edge/Application/msedge.exe")).find(existsSync) ?? "";
 // Test demos in an installed Chrome. The original helper would download Electron on first use.
 headlessOverride.current = { ...realHeadless,
   available: () => resolveChromeExecutablePath() !== null,
@@ -72,9 +80,11 @@ headlessOverride.current = { ...realHeadless,
 
 // The relay applies this setting. Here a job that waits for permission would use up a place.
 configureWorkerRequestAdmission(() => Number.MAX_SAFE_INTEGER);
+// Saved lessons and settings can name other models. Here every role uses the T3 agent.
+fixedModel.current = { provider: T3_PROVIDER, id: T3_MODEL };
 const settings = lh.readSettingsRecord();
 if (["strong", "cheap", "vision"].some(slot => settings?.models?.[slot]?.model?.provider !== T3_PROVIDER)) {
-  const slot = { model: { provider: T3_PROVIDER, id: T3_MODEL } };
+  const slot = { model: fixedModel.current };
   lh.writeSettingsRecord({ version: 1, ...settings, models: { strong: slot, cheap: slot, vision: slot } });
 }
 await initializePlugins().catch(error => console.error("Plugins failed to start:", error));
@@ -105,7 +115,13 @@ for await (const file of glob("app/api/**/route.ts", { cwd: root })) files.push(
 const api = router(files.map(file => [path.posix.dirname(file).slice("app".length), pathToFileURL(path.join(root, file)).href]));
 const page = router(Object.entries(pages));
 
+// The learner chose these files, so they stay readable when file access is limited to some folders.
 const attachments = path.join(dataDir, "t3-files");
+mkdirSync(attachments, { recursive: true });
+setFileAccessPolicy(() => {
+  const policy = fileAccessPolicy();
+  return policy.restricted && !policy.error ? { ...policy, folders: [...policy.folders, attachments] } : policy;
+});
 const storageFile = path.join(dataDir, "t3-browser.json");
 let storage = {};
 try { storage = JSON.parse(readFileSync(storageFile, "utf8")); } catch { /* only window sizes and open tabs */ }
@@ -118,8 +134,9 @@ const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/htm
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*",
   "access-control-expose-headers": "*", "access-control-max-age": "600", "x-content-type-options": "nosniff" };
 const authorized = given => /^[0-9a-f]{64}$/.test(given) && timingSafeEqual(Buffer.from(given), Buffer.from(token));
-// Ways to connect another provider. T3's agents do the work here.
-const BLOCKED = /^\/api\/(subscriptions|claude-code|antigravity|custom-provider|settings\/(claudeCode|antigravity))(\/|$)/;
+/** Ways to connect another provider. T3's agents do the work here. Keys for search and speech services are welcome. */
+const connectsProvider = (route, { id, section }) => /\/api\/(subscriptions|claude-code|antigravity|custom-provider)\//.test(route) ||
+  ["claudeCode", "antigravity"].includes(section) || /\/api\/keys\/./.test(route) && !!id && !isKnownAuthKey(id) && !DICTATION_ENGINES.some(({ keyId }) => keyId === id);
 const bodyOf = async req => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -171,8 +188,8 @@ async function renderPage(res, href) {
 }
 
 async function callApi(req, res, url, client) {
-  if (BLOCKED.test(url.pathname)) return sendJson(res, { error: "In T3 Code, LearnHarness only uses your T3 agent." }, 403);
   const found = api(url.pathname);
+  if (found && connectsProvider(found.value, found.params)) return sendJson(res, { error: "In T3 Code, LearnHarness only uses your T3 agent." }, 403);
   const handler = found && (await import(found.value))[req.method];
   if (!handler) { res.writeHead(found ? 405 : 404, cors); return res.end(); }
   const headers = new Headers();
@@ -187,8 +204,8 @@ async function callApi(req, res, url, client) {
     } else body = Readable.toWeb(req);
     if (client) relay.own(client, key);
   }
-  const response = await handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
-    { params: Promise.resolve(found.params) });
+  const response = await relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
+    { params: Promise.resolve(found.params) }));
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...cors });
   if (response.body) for await (const chunk of response.body) if (!res.write(chunk) && !res.destroyed)
     await new Promise(resolve => { res.once("drain", resolve); res.once("close", resolve); });
@@ -291,6 +308,9 @@ async function handle(req, res) {
       res.writeHead(200, { "content-type": "text/plain" });
       return res.write("ready\n");
     }
+    case "/__t3/stop": // setup replaces this version
+      res.on("finish", () => process.exit(0));
+      return sendJson(res, { stopped: true });
     case "/__t3/boot": return sendJson(res, { ...lh.readThemeBoot(), storage, files: { dir: attachments, separator: path.sep } });
     case "/__t3/attach": {
       const file = path.resolve(attachments, url.searchParams.get("path"));
@@ -332,7 +352,7 @@ async function handle(req, res) {
     case "/__t3/status": {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", ...cors });
       let queued = false;
-      const send = () => { queued = false; res.write("data: " + JSON.stringify(relay.status(client)) + "\n\n"); };
+      const send = () => { queued = false; if (!res.destroyed) res.write("data: " + JSON.stringify(relay.status(client)) + "\n\n"); };
       const off = relay.subscribe(() => { if (!queued) { queued = true; setImmediate(send); } });
       stayFor(res, off);
       return send();
@@ -341,5 +361,6 @@ async function handle(req, res) {
   }
 }
 
-writeFileSync(hostFile, JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+writeFileSync(hostFile + ".tmp", JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+renameSync(hostFile + ".tmp", hostFile);
 ready();

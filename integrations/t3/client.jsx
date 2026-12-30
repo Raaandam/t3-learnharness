@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import * as screens from "lh:screens"; // every component the original pages show
 import { router, usePlace } from "./next.jsx";
 
-const { boot, tell, post } = window.__t3;
+const { boot, tell, post, again } = window.__t3;
 
 function draw(node) {
   if (Array.isArray(node)) return node.map(draw);
@@ -42,7 +42,7 @@ function CardBar() {
   const [status, setStatus] = useState();
   const [look, setLook] = useState();
   const at = useRef();
-  at.current = href.split("?")[0]; // without ?prompt=, which would send the topic again
+  at.current = again(href);
   useEffect(() => {
     const events = new EventSource("/__t3/status");
     let failures = 0;

@@ -10,6 +10,7 @@ import type {
 	PluginAgentSnapshot, PluginCallPurpose, PluginModelSpec,
 } from "../core/plugin-agents.ts";
 import type { PiEngine } from "./models.ts";
+import { t3Host } from "./t3.ts";
 import { usageWasAdmitted } from "./subscription-request-cycle.ts";
 
 import { QUESTION_TOOLS } from "../core/pending.ts";
@@ -387,6 +388,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 						if (!event.isError && tool?.endRun) endedByTool = true;
 					}
 				});
+				t3Host()?.runOpened({ runId: s.record.id });
 				await agent.continue();
 				active();
 				if (staged && !staged.committed) {
@@ -419,6 +421,7 @@ export function createPluginAgentService(deps: PluginAgentServiceDeps): PluginAg
 					try { commit(s, { ...s.record, status: "error", error: errorText(error) }); } catch { /* commit already failed closed */ }
 				}
 			} finally {
+				t3Host()?.runClosed({ runId: s.record.id });
 				if (s.run === run) s.run = undefined;
 				if (!disposed) { s.partial = undefined; notify(s); }
 			}

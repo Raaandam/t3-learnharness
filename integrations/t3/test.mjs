@@ -33,6 +33,7 @@ const shot = process.argv.find(a => a.startsWith("--screenshot="))?.slice(13);
 const only = process.argv.find(a => a.startsWith("--only="))?.slice(7).split(",");
 // Each check runs its own server and browser. More than two at a time makes slow PCs time out.
 const waiting = Object.entries(checks).filter(([name]) => /^check[A-Z]/.test(name) && (!only || only.includes(name)));
+assert(waiting.length, "No check has that name.");
 const work = async () => { for (let next; (next = waiting.shift());) await next[1](t3, chrome, shot); };
 const failed = (await Promise.allSettled([work(), work()])).filter(r => r.status === "rejected");
 for (const { reason } of failed) console.error(reason);

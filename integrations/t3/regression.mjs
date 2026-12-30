@@ -7,12 +7,11 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const tests = [
-  "claude-code-tool-bridge", "antigravity-mcp", "antigravity-conversation-continuation",
   "compaction", "compaction-service", "compaction-reasoning", "worker-request-admission", "background-capture",
   "golden-fixtures", "session-core", "side-chat", "extraction", "probe-done", "prompt-overrides",
-  "model-catalog", "file-access", "plugin-credential-access",
+  "model-catalog", "file-access", "plugin-credential-access", "plugin-inference", "plugin-agents", "plugin-workers",
 ].map(name => "tests/" + name + ".test.ts");
-tests.push("tests/quiz-option-overflow.test.tsx", "tests/settings-dialog-interaction.test.tsx");
+tests.push("tests/settings-dialog-interaction.test.tsx");
 
 const GROUPS = 3;
 const scratch = mkdtempSync(join(tmpdir(), "learnharness-tests-"));

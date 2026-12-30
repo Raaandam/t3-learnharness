@@ -13,6 +13,7 @@ import type { PluginInference, PluginInferenceOptions, PluginInferenceRequest } 
 import type { ModelCatalogResponse } from "../core/contracts/models.ts";
 import { NATIVE_SUBSCRIPTIONS } from "../core/contracts/subscriptions.ts";
 import { providerKeyMissing } from "../core/settings.ts";
+import { fixedModel } from "../core/settings-resolution.ts";
 import { validatePluginInferenceOptions as optionsFor } from "../core/plugin-validation.ts";
 import { captureRecordExtractAuthority } from "./record-lock.ts";
 import type { PluginStorageAuthority } from "../store/plugin-storage.ts";
@@ -44,6 +45,7 @@ async function bounded<T>(value: PromiseLike<T> | T, signal: AbortSignal): Promi
 	finally { signal.removeEventListener("abort", abort); }
 }
 function modelSpec(value: PluginModelSpec): PluginModelSpec {
+	if (fixedModel.current) return { ...fixedModel.current };
 	if (!value || typeof value.provider !== "string" || !value.provider.trim() || typeof value.id !== "string" || !value.id.trim()) throw new Error("An explicit model provider and id are required");
 	if (value.thinkingLevel !== undefined && !levels.includes(value.thinkingLevel)) throw new Error("Invalid model thinkingLevel");
 	return { provider: value.provider, id: value.id, ...(value.thinkingLevel === undefined ? {} : { thinkingLevel: value.thinkingLevel }) };

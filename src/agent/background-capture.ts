@@ -70,7 +70,8 @@ function describeError(value: unknown, depth = 0): unknown {
 }
 
 export function createBackgroundCapture({ foreground, ...input }: T3Run) {
-	const capture = createFileCapture(input);
+	const { role } = input;
+	const capture = role && createFileCapture({ ...input, role });
 	const host = t3Host();
 	if (!host) return capture;
 	// T3 has to know which run a request belongs to and when that run ends.

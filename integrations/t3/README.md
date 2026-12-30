@@ -7,7 +7,7 @@ Learn with the original LearnHarness app inside a T3 Code conversation. The agen
 You need:
 
 - T3 Code, with at least one of Codex, Claude Code or Antigravity signed in
-- Git and Node.js with npm. If your Node is older than 22.19, setup adds a private copy of Node 26 inside this folder.
+- Git and Node.js 20 or newer with npm. If your Node is older than 22.19, setup adds a private copy of Node 26 inside this folder.
 - About 3 GB of free disk space, on a drive where this folder can stay
 - Optional: Chrome, Edge or Chromium, so that the agent can test the demos it builds
 
@@ -47,13 +47,13 @@ Start a new thread afterwards. T3 remembers a server's tools and refreshes the l
 | Codex, Claude Code | In a card in the conversation. "Full screen" enlarges it. "Browser panel" moves it to T3's browser panel. |
 | Antigravity | In T3's browser panel, because T3 has no cards for Antigravity |
 
-Everything happens in the app: questions, confidence, thinking fields, side questions, practice, the graph and the settings. The agent waits for your answers. If you stay away for about ten minutes, it ends its turn. In a card, your next answer asks T3 to continue. T3 may ask you to confirm that. In the browser panel, write "continue" in the thread.
+Everything happens in the app: questions, confidence, thinking fields, side questions, practice, the graph and the settings. The agent waits for your answers. If you stay away for about ten minutes, it ends its turn. In a card, your next answer asks T3 to continue. T3 may ask you to confirm that. In the browser panel, write "continue" in the thread. Waiting costs a little of your plan, because the agent asks again every 45 seconds, or every 4 minutes with Claude Code.
 
-**Background work.** Research, figures, demos, PDF reading and the knowledge graph need helper agents. They start only after you tick "Background work in this lesson". The choice belongs to one lesson and one provider. LearnHarness turns it off when a helper reaches a usage limit, is cancelled, or stops responding, and when another provider opens the lesson. It never switches to another provider. Imported notes and plugins have their own choice, which the bar shows outside a lesson.
+**Background work.** Research, figures, demos, PDF reading and the knowledge graph need helper agents. They start only after you tick "Background work in this lesson". Side questions and the summaries that keep a very long lesson going also use a helper, without this choice. The choice belongs to one lesson and one provider. LearnHarness turns it off when a helper reaches a usage limit, is cancelled, or stops responding, and when another provider opens the lesson. It never switches to another provider. Imported notes and plugins have their own choice for each provider, which the bar shows outside a lesson.
 
 **Voice.** The browser gives no microphone to a page inside a T3 card, so use "Browser panel" for dictation. T3 asks for the microphone once. Choose a speech service, or the local Parakeet model, in the LearnHarness settings.
 
-**Files.** The paperclip and drag and drop accept files and folders. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in its data folder.
+**Files.** The paperclip and drag and drop accept files and folders. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in its data folder. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel.
 
 **Several threads.** All threads share one local server and one set of lessons. To continue an old lesson, open it from the home screen, or ask the agent to list your lessons.
 

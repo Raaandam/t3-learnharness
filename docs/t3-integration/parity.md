@@ -33,7 +33,7 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | Question cards, free answers, several open questions, dismissal | Original | |
 | Confidence sliders, thinking fields, notes | Original | |
 | Practice sessions, hints, review, submissions with attachments | Original | |
-| Side questions | Original | A fresh helper answers. It never sees unsolved answers or the lesson agent's context. |
+| Side questions | Original | A fresh helper answers. LearnHarness never sends it unsolved answers, and tells the agent to start it without the lesson's context. |
 | Answers shown while they are written | Adapted | T3 agents answer through a tool call, so a step appears when it is complete |
 
 ### Memory
@@ -72,7 +72,7 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | Open the plugins folder, downloads, external links | Adapted | Through the local server or T3 |
 | Model choice for each role | Adapted | The T3 thread's model does all roles. Choose it in T3. |
 | Cost meter | Adapted | T3 agents have no price per request, so no cost is shown |
-| API keys and other model providers | Left out on purpose | The goal is to use the T3 subscription only. The settings don't show them, the server refuses them, and a saved choice still goes to the T3 agent. The normal app has them. |
+| API keys and other model providers | Left out on purpose | The goal is to use the T3 subscription only. The settings don't show them, the server refuses their keys, and a model saved in a lesson, a setting or a plugin is replaced by the T3 agent. Keys for search and speech services still work. The normal app has them. |
 | App updater, system menus, tray | Not possible in T3 | They belong to the desktop program. `git pull` and `npm run t3:setup` update this version. |
 
 ## Sign-in and provider terms
@@ -83,7 +83,7 @@ How the integration behaves:
 
 - T3 starts the official, unmodified agents with their own sign-in. LearnHarness offers no login, never reads a credential file, and calls no provider address.
 - API keys in the environment are ignored, so there is no silent change to paid API use.
-- Helper agents are started by the agent in the conversation, with its own subagent tool and on the same provider, after the learner allows it for that lesson.
+- Helper agents are started by the agent in the conversation, with its own subagent tool and on the same provider. Background work waits until the learner allows it for that lesson. Side questions and history summaries start a helper without that choice, because the learner asked for the first and the lesson can't continue without the second.
 
 | Provider | What the official pages say | Result |
 |---|---|---|

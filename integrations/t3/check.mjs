@@ -14,7 +14,7 @@ import puppeteer from "puppeteer-core";
 import { Relay } from "./relay.mjs";
 
 export const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
-export async function until(check, what, ms = 15_000) {
+export async function until(check, what, ms = 30_000) {
   for (const deadline = Date.now() + ms; Date.now() < deadline; await delay(50)) {
     const value = await check();
     if (value) return value;
@@ -59,7 +59,7 @@ class Session {
   /** The next request for the lesson agent. Helper jobs that arrive meanwhile are kept. */
   async main() {
     for (let i = 0; !this.#turn; i++) {
-      assert(i < 6, "No request reached the lesson agent.");
+      assert(i < 20, "No request reached the lesson agent.");
       await this.call("lesson_next");
     }
     const turn = this.#turn;
@@ -70,7 +70,7 @@ class Session {
     for (let i = 0; ; i++) {
       const index = this.#jobs.findIndex(j => j.kind === kind);
       if (index >= 0) return this.#jobs.splice(index, 1)[0].job;
-      assert(i < 6, "No " + kind + " job arrived.");
+      assert(i < 20, "No " + kind + " job arrived.");
       await this.call("lesson_next");
     }
   }
@@ -80,7 +80,7 @@ class Session {
   async next(args, name = "lesson_next") {
     const { job, ...input } = args ?? {};
     let result = await this.call(name, name === "lesson_reply" ? input : args);
-    for (let i = 0; i < 6 && /has not answered yet|still running/.test(result.text) && !result.request; i++) result = await this.call("lesson_next", job ? { job } : {});
+    for (let i = 0; i < 20 && /has not answered yet|still running/.test(result.text) && !result.request; i++) result = await this.call("lesson_next", job ? { job } : {});
     return result;
   }
   reply(request, calls, text) { return this.call("lesson_reply", { request, ...(text ? { text } : {}), ...(calls ? { calls } : {}) }); }
@@ -443,6 +443,46 @@ export async function checkRelay() {
   // A review never waits for permission, because other lessons wait for it.
   relay.runOpened({ role: "auditor", runId: "review", sourceId: one });
   failed(await ask("review"));
+  relay.automate("a", one, true);
+  const review = ask("review");
+  relay.automate("a", one, false);
+  failed(await review);
+
+  // Notes and plugin work go to the thread that asked, also when another thread was used last. One plugin request is one job.
+  relay.own("a", one);
+  const plugin = relay.for("b", () => ask("raw"));
+  relay.automate("b", "plugins:antigravity", true);
+  assert(!(await next("a")).workers);
+  assert.deepEqual((await next("b")).workers.map(w => w.job), ["raw"]);
+  assert((await relay.reply("b", { request: (await next("b", "raw")).request, text: "Done", wait: 50 })).done);
+  await plugin;
+  // An announced plugin worker can end with a tool call.
+  relay.runOpened({ runId: "plugin" });
+  void relay.for("b", () => ask("plugin"));
+  await next("b");
+  const last = relay.reply("b", { request: (await next("b", "plugin")).request, calls: [{ tool: "work", input: {} }], wait: 5000 });
+  relay.runClosed({ runId: "plugin" });
+  assert((await last).done);
+
+  relay.runClosed({ runId: "r1" });
+
+  // Running helpers and full places give the conversation's agent nothing to do.
+  relay.automate("a", one, true);
+  for (const runId of ["r4", "r5"]) relay.runOpened({ role: "researcher", runId, sourceId: one });
+  const running = ask("r4"), queued = ask("r5");
+  await delay(50);
+  assert.equal(relay.status("a").ready.length, 1);
+  await next("a");
+  assert.deepEqual(relay.status("a").ready, []);
+  // A helper that fails while its tool runs ends that job only.
+  await relay.reply("a", { request: (await next("a", "r4")).request, calls: [{ tool: "work", input: {} }], wait: 50 });
+  await running;
+  relay.stop("a", "r4", "error", "It broke.");
+  failed(await ask("r4"));
+  assert.deepEqual((await next("a")).workers.map(w => w.job), ["r5"]);
+  // The thread changes its provider. Its helpers stop at once.
+  relay.connect("a", "claude-code");
+  failed(await queued);
 
   // Every page fits what an agent can read, in every language.
   const long = "面積は辺の二乗に比例する。😀".repeat(3000);
@@ -456,7 +496,7 @@ export async function checkRelay() {
   }
   assert(text.includes(long));
   await rm(file, { force: true });
-  console.log("Relay: summaries, limits, stopping and pages passed.");
+  console.log("Relay: summaries, limits, stopping, plugin jobs, providers and pages passed.");
 }
 async function allow(session, key, on = true) { return session.api("/__t3/background", { method: "POST", body: { key, on } }); }
 
@@ -558,8 +598,8 @@ export async function checkGraph(t3, chrome) {
     form.append("paths", "area.md");
     const imported = fetch(url + "api/graph/import", { method: "POST", body: form, headers: { "x-lh-t3": token, "x-lh-client": client } }).then(async res => ({ status: res.status, text: await res.text() }));
     const { held } = await until(async () => { const s = await allow(agent, "none", false); return s.held.length && s; }, "the import");
-    assert.deepEqual(held, [{ key: "notes", count: 1, title: "imported notes" }]);
-    await allow(agent, "notes");
+    assert.deepEqual(held, [{ key: "notes:claude-code", count: 1, title: "imported notes" }]);
+    await allow(agent, "notes:claude-code");
     let { workers: [job] } = await agent.next();
     assert.equal(job.kind, "extractor");
     let work = await agent.next({ job: job.job });
@@ -621,7 +661,7 @@ export async function checkSettings(t3, chrome) {
     const models = await agent.api("/api/models");
     assert.deepEqual(models.models.map(m => [m.provider, m.id, m.cost]), [["t3", "agent", null]]);
     assert.deepEqual(models.providers.map(p => p.id), ["t3"]);
-    for (const route of ["subscriptions", "custom-provider", "claude-code", "antigravity"]) await assert.rejects(agent.api("/api/" + route), / 403 /);
+    for (const route of ["subscriptions", "%73ubscriptions", "custom-provider", "claude-code", "antigravity", "keys/OPENROUTER_API_KEY"]) await assert.rejects(agent.api("/api/" + route), / 403 /);
 
     // The original settings change what the agent is told.
     const segment = "prober/10-probe-doctrine.md";

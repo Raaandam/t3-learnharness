@@ -112,6 +112,10 @@ export interface EffectiveSettings {
 	customProvider: { baseUrl: string; models: CustomModel[]; overrides: Record<string, CustomModelOverride>; manualModels: string[] };
 }
 
+/** One model for every role and lesson, whatever is saved. Only the T3
+ *  integration (integrations/t3) sets it: the T3 agent does all the work. */
+export const fixedModel: { current?: { provider: string; id: string } } = {};
+
 /** The conversation pair's chain (BYOK, owner 2026-09-22): the chat's own
  *  model override over the STRONG slot, each field independent (a bare
  *  chat thinking level rides the strong slot's model). null = no model
@@ -121,7 +125,7 @@ export function resolveConversationSpec(
 	chat: ChatSettings | undefined,
 	strong: EffectiveSlot | null,
 ): EffectiveModelSpec | null {
-	const model = chat?.model ?? (strong ? { provider: strong.provider, id: strong.id } : undefined);
+	const model = fixedModel.current ?? chat?.model ?? (strong ? { provider: strong.provider, id: strong.id } : undefined);
 	if (!model) return null;
 	return {
 		provider: model.provider,
@@ -135,7 +139,7 @@ export function resolveConversationSpec(
 export function resolveSideQuestionSpec(chat: ChatSettings | undefined, record: UserSettings | null): EffectiveModelSpec | null {
 	const conversation = resolveConversationSpec(chat, resolveSlot(record?.models?.strong));
 	const override = record?.agent?.models?.sideQuestion;
-	const model = override?.model ?? (conversation ? { provider: conversation.provider, id: conversation.id } : undefined);
+	const model = fixedModel.current ?? override?.model ?? (conversation ? { provider: conversation.provider, id: conversation.id } : undefined);
 	if (!model) return null;
 	return { provider: model.provider, id: model.id, thinkingLevel: override?.thinkingLevel ?? conversation?.thinkingLevel };
 }
@@ -177,7 +181,7 @@ export function resolveModelSpec(
 ): EffectiveModelSpec | undefined {
 	const slotName = ROLE_SLOT[role] as ModelSlotName | undefined;
 	const slot = slotName ? slots?.[slotName] : undefined;
-	const model = override?.model ?? slot?.model;
+	const model = fixedModel.current ?? override?.model ?? slot?.model;
 	if (!model) return undefined;
 	return {
 		provider: model.provider,

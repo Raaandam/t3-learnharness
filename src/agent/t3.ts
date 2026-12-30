@@ -10,7 +10,7 @@ export const T3_MODEL = "agent";
 /** One background run: a worker, a side question or a compaction. The
  * lesson can't continue without a foreground run, such as a compaction. */
 export interface T3Run {
-	role: ModelRole;
+	role?: ModelRole; // plugins have none
 	runId: string;
 	sourceId?: string;
 	foreground?: boolean;

@@ -36,15 +36,13 @@ function findNode() {
 }
 
 const readJson = file => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return undefined; } };
-/** A running LearnHarness holds files that change here. T3 starts it again by itself. */
-async function stopHost() {
-  const host = readJson(path.join(profile, "t3-host.json"));
-  if (!host) return;
-  const running = () => fetch("http://127.0.0.1:" + host.port + "/__t3/boot", { headers: { "x-lh-t3": host.token } }).then(res => res.ok, () => false);
-  if (!await running()) return;
-  console.log("Stopping the running LearnHarness.");
-  try { process.kill(host.pid); } catch { /* it ended by itself */ }
-  for (const deadline = Date.now() + 15_000; await running(); await new Promise(resolve => setTimeout(resolve, 200)))
+/** A running LearnHarness holds files that change here. It ends itself when asked, and T3 starts it again. */
+async function stopHost(dir = profile) {
+  const host = readJson(path.join(dir, "t3-host.json"));
+  const ask = () => fetch("http://127.0.0.1:" + host.port + "/__t3/stop", { method: "POST", headers: { "x-lh-t3": host.token }, signal: AbortSignal.timeout(3000) })
+    .then(async res => res.ok && (await res.json()).stopped === true, () => false);
+  if (!host || !await ask()) return;
+  for (const deadline = Date.now() + 15_000; await ask(); await new Promise(resolve => setTimeout(resolve, 200)))
     if (Date.now() > deadline) throw new Error("LearnHarness is still running as process " + host.pid + ". End it and run this again.");
 }
 
@@ -87,13 +85,20 @@ function importData(given) {
 function copyData(from, copy) {
   // Keys and sign-ins stay where they are, also those of plugins. T3's agents do the work here.
   const secret = /^(\.?auth\.json.*|(.*-|\.)?credentials\.json.*)$/, local = /^(debug|t3-.*)$/;
-  cpSync(from, copy, { recursive: true, filter: file => !secret.test(path.basename(file)) && (path.dirname(file) !== from || !local.test(path.basename(file))) });
+  // Linked files are copied too, so that nothing here changes the original.
+  cpSync(from, copy, { recursive: true, dereference: true, filter: file => !secret.test(path.basename(file)) && (path.dirname(file) !== from || !local.test(path.basename(file))) });
   // The copied choices name models of other providers, so the T3 agent takes their place.
   const settings = readJson(path.join(copy, "settings.json"));
   if (settings) {
     for (const name of ["models", "claudeCode", "antigravity", "customProvider"]) delete settings[name];
     delete settings.agent?.models;
     writeFileSync(path.join(copy, "settings.json"), JSON.stringify(settings, null, 2));
+  }
+  const cards = path.join(copy, "plugins/flashcards/data/flashcards.json"), flashcards = readJson(cards);
+  if (flashcards?.settings) {
+    flashcards.settings.modelOverride = null;
+    delete flashcards.settings.thinkingOverride;
+    writeFileSync(cards, JSON.stringify(flashcards));
   }
   let lessons = 0;
   for (const name of existsSync(path.join(copy, "chats")) ? readdirSync(path.join(copy, "chats")) : []) {
@@ -122,8 +127,7 @@ async function test(node, server) {
     if (isError || !link || !(await fetch(link)).ok) throw new Error("LearnHarness did not start. " + text);
   } finally {
     await client.close();
-    const pid = readJson(path.join(dir, "t3-host.json"))?.pid;
-    if (pid) try { process.kill(pid); } catch { /* already gone */ }
+    await stopHost(dir);
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
@@ -149,7 +153,7 @@ LearnHarness works on this PC. T3 Code needs to know about it once.
 Paste this into any T3 thread:
 
   Use t3_mcp_server_update to add the MCP server "learnharness" to this environment,
-  with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}].
+  with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}]${process.env.LH_T3_DATA_DIR ? ",\n  and the environment variable LH_T3_DATA_DIR set to " + JSON.stringify(path.resolve(profile)) : ""}.
 
 Then start a new thread and write: Teach me something with LearnHarness.`);
 } catch (error) {

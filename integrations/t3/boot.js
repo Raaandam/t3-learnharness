@@ -46,8 +46,9 @@ const NativeWorker = window.Worker;
 window.Worker = class extends NativeWorker {
   constructor(input, options) {
     const url = local(input);
-    if (url) super(URL.createObjectURL(new Blob(["const early = []; onmessage = event => early.push(event); import(" + JSON.stringify(url.href) +
-      ").then(() => early.forEach(event => onmessage(event)), error => setTimeout(() => { throw error; }));"], { type: "text/javascript" })));
+    if (url) super(URL.createObjectURL(new Blob(["const early = [], hold = event => early.push(event); addEventListener('message', hold); import(" + JSON.stringify(url.href) +
+      ").then(() => { removeEventListener('message', hold); for (const { data, ports } of early) dispatchEvent(new MessageEvent('message', { data, ports: [...ports] })); }," +
+      " error => setTimeout(() => { throw error; }));"], { type: "text/javascript" })));
     else super(input, options);
   }
 };
@@ -127,6 +128,7 @@ const desktop = {
   openPluginsFolder: async () => { if (!(await post("/__t3/plugins-folder", {})).ok) throw new Error("The folder did not open."); },
   getPathForFile(file) {
     const folder = dropped.get(file.name);
+    dropped.delete(file.name);
     return attach(file.name, folder ? filesIn(folder) : [[file.name, file]]).path;
   },
   chooseAttachmentFolder: () => new Promise((resolve, reject) => {
@@ -154,7 +156,8 @@ else {
   document.documentElement.classList.add(boot.theme.mode);
   for (const [name, value] of Object.entries(boot.vars)) document.documentElement.style.setProperty(name, value);
   const saved = "t3-place:" + card;
-  window.__t3 = { boot, tell, post, place: localStorage.getItem(saved) ?? place.path ?? "/",
-    moved: path => localStorage.setItem(saved, path.split("?")[0]) };
+  // Without ?prompt=, which would send the topic again.
+  const again = href => { const url = new URL(href, location.origin); url.searchParams.delete("prompt"); return url.pathname + url.search; };
+  window.__t3 = { boot, tell, post, again, place: localStorage.getItem(saved) ?? place.path ?? "/", moved: href => localStorage.setItem(saved, again(href)) };
   await import("./client.js");
 }

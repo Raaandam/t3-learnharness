@@ -77,13 +77,14 @@ LearnHarness keeps every decision it makes today: which role is active, which to
 
 ### Changes to original files
 
-Twelve files with this version's two lines in the main README: 102 added lines and 11 removed. None of them changes the normal app.
+Fifteen files, including two lines in the main README: 113 added lines and 14 removed. None of them changes the normal app.
 
 | File | Change |
 |---|---|
 | `src/agent/t3.ts` (new) | The "T3 agent" provider |
-| `src/agent/models.ts` | Registers that provider and sends every model request to it, whatever a saved setting names |
-| `src/agent/background-capture.ts`, `src/agent/subagents/pi-run.ts`, `src/server/compaction.ts` | Tell the relay when a background run starts and ends, which lesson it belongs to, and whether the lesson waits for it |
+| `src/agent/models.ts` | Registers that provider |
+| `src/core/settings-resolution.ts`, `src/server/plugin-inference.ts` | Let T3 set one model for every role, lesson and plugin, whatever a saved setting names |
+| `src/agent/background-capture.ts`, `src/agent/subagents/pi-run.ts`, `src/agent/plugin-agents.ts`, `src/server/compaction.ts` | Tell the relay when a background run starts and ends, which lesson it belongs to, and whether the lesson waits for it |
 | `src/agent/tools/fs-shared.ts` | Keeps the lesson's file tools away from the local server's token |
 | `components/settings/keys-section.tsx` | Hides the model providers in T3 |
 | `src/agent/side-chat.ts` | Gives a side question its own ID, so its helper never shares the lesson agent's context |
@@ -98,7 +99,7 @@ git merge upstream/main
 npm run t3:setup
 ```
 
-Then run the [tests](verification.md#run-the-tests). A new API route or page works without a change, because the server finds routes by their file names. These upstream changes need attention: a new kind of model call outside `models.ts`, a new Next.js function in client code (`next.jsx`), and a new Electron-only function in the interface (`boot.js`).
+Then run the [tests](verification.md#run-the-tests). A new API route or page works without a change, because the server finds routes by their file names. These upstream changes need attention: a new kind of model call outside `models.ts`, a page that shows a component the build can't find by its import from `@/components`, a new Next.js function in client code (`next.jsx`), and a new Electron-only function in the interface (`boot.js`).
 
 ## What T3 can't do, and how it is solved
 
@@ -109,8 +110,9 @@ Nothing here needs a change to T3. The third column names the smallest T3 change
 | Antigravity conversations show no MCP cards | T3's own browser panel, opened by the agent with `preview_open` | Card capture in the ACP adapter | Text-only lessons lose the controls. T3's HTML renders can't reach a local server. |
 | A card is a page without a web origin, and the browser refuses such a page the microphone. T3's own microphone permission for cards doesn't change that. | "Browser panel" button. The panel may use the microphone. | A web origin of its own for each card | A separate recorder program |
 | The browser panel can't send a message to the thread | The bar asks the learner to write "continue" after a long break | A message bridge for panel pages | Starting a turn through T3's command line needs wide access to all threads |
-| An agent can't be woken without a message | The agent keeps waiting in `lesson_next` for about ten minutes, then the card asks T3 to continue | A server-started turn, with permission | A separate agent process would duplicate the loop and the login |
+| An agent can't be woken without a message | The agent keeps waiting in `lesson_next` for about ten minutes, then the card asks T3 to continue. Each repeated call is a small model step: one every 45 seconds with Codex and Antigravity, one every 4 minutes with Claude Code. | A server-started turn, with permission | A separate agent process would duplicate the loop and the login |
 | T3 ends every process a session started | `start.mjs` starts the shared server through WMI on Windows and `systemd-run` on Linux | None needed | One server per session can't share jobs or lessons safely |
+| A card can't save files above 25 MB | The browser panel saves them | A higher limit | None |
 | The page can't see file paths | Attachments are copied to the data folder | File paths for trusted pages | None |
 | T3 owns the agent's base instructions | The original prompt goes to the agent as the first lesson request | A way for an MCP server to start a clean context | Replacing T3's prompt is not supported |
 | T3 remembers a server's old tool list | Start another thread after an update | Refresh the list when a session starts | None |
