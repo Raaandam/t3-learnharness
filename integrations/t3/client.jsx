@@ -55,7 +55,11 @@ function CardBar() {
     addEventListener("message", choose);
     return () => { events.close(); removeEventListener("message", choose); };
   }, []);
-  useEffect(() => { if (status) tell({ learnharness: "status", status, lesson: /^\/chat\/(chat_\w+)/.exec(href)?.[1] }); }, [status, href]);
+  useEffect(() => {
+    if (!status) return;
+    const { backgroundColor, color, colorScheme } = getComputedStyle(document.body); // the bar follows the app's theme
+    tell({ learnharness: "status", status, lesson: /^\/chat\/(chat_\w+)/.exec(href)?.[1], style: { backgroundColor, color, colorScheme } });
+  }, [status, href]);
   return null;
 }
 

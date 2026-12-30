@@ -128,4 +128,4 @@ The base-instruction limit is the one that can affect teaching. The agent has T3
 | 4. Run the original app | Done |
 | 5. Browser panel, voice, attachments, all three providers | Done |
 | 6. One-command install, import of existing data | Done |
-| 7. Live lessons on each provider, review | See [evidence](verification.md) |
+| 7. Live lessons on each provider | Done, see [evidence](verification.md) |

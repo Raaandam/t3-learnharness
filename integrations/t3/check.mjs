@@ -370,12 +370,12 @@ export async function checkPanel(t3, chrome) {
         // Dictation: the original recorder, a microphone and a transcription server.
         await agent.api("/api/settings/dictation", { method: "PUT", body: { engine: "custom", customBaseUrl: "http://127.0.0.1:" + speech.address().port + "/v1", customModel: "check", language: "en" } });
         await panel.press("Dictate");
-        await until(() => panel.frame.$('[aria-label="Stop dictation"]'), "the recording");
+        await until(() => panel.frame.evaluate(() => [...document.querySelectorAll('[data-testid="dictation-meter"] span')].some(e => e.offsetHeight > 3)), "sound on the meter");
         await delay(1200);
         await panel.frame.click('[aria-label="Stop dictation"]');
         await until(() => panel.frame.evaluate(() => [...document.querySelectorAll("textarea, [contenteditable=true]")].some(e => (e.value ?? e.innerText).includes("nine unit squares"))), "the dictated text");
         assert.equal(heard.length, 1);
-        assert(heard[0][0] === "/v1/audio/transcriptions" && heard[0][1] > 10_000, "real audio was sent");
+        assert(heard[0][0] === "/v1/audio/transcriptions" && heard[0][1] > 10_000, "real audio was sent: " + heard[0]);
         assert.deepEqual(errors, []);
         console.log("Panel: one-time link, reload, answers, session restart and dictation passed.");
       } finally { await browser.close(); }

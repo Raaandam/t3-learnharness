@@ -22,6 +22,8 @@ Instead of just giving you an explanation, it uses your answers and thinking to 
 
 ![LearnHarness teaching session](docs/assets/teaching-session.png)
 
+> **This copy also runs inside [T3 Code](https://t3.codes).** Codex, Claude Code or Antigravity teaches in your T3 conversation, on the subscription you already use there. Run `npm run t3:setup` and see [LearnHarness in T3 Code](integrations/t3/README.md).
+
 ## How it works
 
 1. **Measure.** Before teaching, the agent finds where your understanding ends on each part the lesson depends on. Your answers, confidence, and thinking show it where to start.
