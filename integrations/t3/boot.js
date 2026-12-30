@@ -2,6 +2,8 @@
 // storage and history, and every request to the local server needs the token added.
 const place = JSON.parse(decodeURIComponent(location.hash.slice(1)) || "{}");
 const { token, client, card } = place;
+const tell = data => parent.postMessage(data, "*");
+tell({ learnharness: "started" });
 const uploads = new Map(); // attached files on their way to the local server, by the ID in their path
 const local = input => {
   const url = new URL(input instanceof Request ? input.url : input, location.href);
@@ -16,7 +18,14 @@ window.fetch = async (input, init) => {
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.set("x-lh-t3", token);
   headers.set("x-lh-client", client);
-  return nativeFetch(input, { ...init, headers });
+  const send = () => nativeFetch(input, { ...init, headers });
+  if ((init?.method ?? input.method ?? "GET") !== "GET") return send();
+  // The browser drops running requests when the network changes, also those to this PC.
+  return send().catch(async error => {
+    if (error.name === "AbortError") throw error;
+    await new Promise(resolve => setTimeout(resolve, 500));
+    return send();
+  });
 };
 const post = (path, data) => fetch(path, { method: "POST", body: JSON.stringify(data) });
 const NativeEventSource = window.EventSource;
@@ -40,7 +49,6 @@ function storage(entries, save) {
     removeItem(k) { if (map.delete(String(k))) save?.(String(k), null); },
     clear() { for (const k of [...map.keys()]) this.removeItem(k); } };
 }
-const tell = data => parent.postMessage(data, "*");
 
 // Without an origin a page can only start classic workers from its own text. A plugin has a module worker.
 const NativeWorker = window.Worker;
@@ -163,5 +171,5 @@ else {
   // Without ?prompt=, which would send the topic again.
   const again = href => { const url = new URL(href, location.origin); url.searchParams.delete("prompt"); return url.pathname + url.search; };
   window.__t3 = { boot, tell, post, again, place: localStorage.getItem(saved) ?? place.path ?? "/", moved: href => localStorage.setItem(saved, again(href)) };
-  await import("./client.js");
+  await import("./client.js").catch(() => tell({ learnharness: "failed" }));
 }

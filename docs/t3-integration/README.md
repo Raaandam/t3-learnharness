@@ -77,7 +77,7 @@ LearnHarness keeps every decision it makes today: which role is active, which to
 
 ### Changes to original files
 
-Seventeen files, including two lines in the main README: 136 added lines and 22 removed. None of them changes the normal app.
+Seventeen files, including two lines in the main README: 139 added lines and 22 removed. None of them changes the normal app.
 
 | File | Change |
 |---|---|
@@ -87,10 +87,10 @@ Seventeen files, including two lines in the main README: 136 added lines and 22 
 | `src/agent/background-capture.ts`, `src/agent/subagents/pi-run.ts`, `src/agent/plugin-agents.ts`, `src/server/compaction.ts` | Tell the relay when a background run starts and ends, which lesson it belongs to, and whether the lesson waits for it |
 | `src/agent/subagents/visual-maker.ts` | Lets T3 make figures on a PC without Chrome |
 | `src/agent/subagents/extraction.ts` | Says in the graph that background work is off |
-| `src/agent/tools/fs-shared.ts` | Keeps the lesson's file tools away from the local server's token |
+| `src/agent/tools/fs-shared.ts` | Keeps the lesson's file tools away from the local server's token, the key files of other LearnHarness profiles and T3's private data |
 | `components/settings/keys-section.tsx` | Hides the model providers in T3 |
 | `src/agent/side-chat.ts` | Gives a side question its own ID, so its helper never shares the lesson agent's context |
-| `src/server/model-catalog.ts`, `src/server/pricing.ts` | Offer only this provider and show no price for it |
+| `src/server/model-catalog.ts`, `src/server/pricing.ts` | Offer only this provider and show no price or limits for it |
 | `package.json` | `t3:setup` and `t3:build` |
 
 ### Follow upstream

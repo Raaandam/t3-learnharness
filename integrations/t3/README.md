@@ -55,7 +55,7 @@ Everything happens in the app: questions, confidence, thinking fields, side ques
 
 **Voice.** The browser gives no microphone to a page inside a T3 card, so use "Browser panel" for dictation. T3 asks for the microphone once. Choose a speech service, or the local Parakeet model, in the LearnHarness settings.
 
-**Files.** The paperclip and drag and drop accept files and folders. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in `t3-files` in its data folder. Known key files and folders, such as `.env` and `.ssh`, are not copied. A single key file from such a folder is copied if you attach it by itself. If you limit file access to some folders in the settings, a lesson can still read the files you attached to it. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel.
+**Files.** The paperclip and drag and drop accept files, and folders with up to 2,000 files. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in `t3-files` in its data folder. Known key files and folders, such as `.env` and `.ssh`, are not copied. A single key file from such a folder is copied if you attach it by itself. If you limit file access to some folders in the settings, a lesson can still read the files you attached to it. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel. Deleting a lesson keeps the copies of its files, so delete them in `t3-files` too if you want them gone.
 
 **Several threads.** All threads share one local server and one set of lessons. To continue an old lesson, open it from the home screen, or ask the agent to list your lessons.
 
@@ -79,7 +79,7 @@ LearnHarness never sees your provider login. API keys in your environment are ig
 ## If something goes wrong
 
 - **The agent doesn't know LearnHarness.** Check Settings → Tools → MCP servers, then start a new thread.
-- **"This card is no longer connected" or "LearnHarness stopped".** Send any message in the thread, then press "Try again".
+- **"This card is no longer connected", "LearnHarness stopped" or "LearnHarness did not load".** Send any message in the thread, then press "Try again".
 - **The app doesn't open.** Read the last lines of `integrations/t3/data/app/t3-host.log`. They also say when another program uses the port.
 - **Setup stops.** Run it again. It continues with the steps that are missing.
 

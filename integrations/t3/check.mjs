@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import net from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
@@ -111,7 +111,7 @@ export async function withProfile(run) {
 }
 
 /** Show the card the way T3 does: its host code, its content policy and its sandbox. */
-export async function openCard(t3, browser, session, launch) {
+export async function openCard(t3, browser, session, launch, lost = []) {
   const { tools } = await session.mcp.listTools();
   const uri = t3.mcpAppToolResourceUri(tools.find(t => t.name === "lesson_open")._meta);
   const [resource] = (await session.mcp.readResource({ uri })).contents;
@@ -120,6 +120,12 @@ export async function openCard(t3, browser, session, launch) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
   const events = { messages: [], links: [], files: [], errors: [], modes: [] };
+  // Drop these requests once, as Chrome does with all that run when the network changes.
+  if (lost.length) await page.setRequestInterception(true);
+  if (lost.length) page.on("request", request => {
+    const index = lost.findIndex(name => request.url().split("#")[0].endsWith(name));
+    void (index < 0 ? request.continue() : request.abort(lost.splice(index, 1) && "connectionaborted"));
+  });
   page.on("pageerror", error => events.errors.push(error.message));
   let mode = "inline";
   const host = t3.makeMcpAppHost({
@@ -150,13 +156,15 @@ export async function openCard(t3, browser, session, launch) {
     frame.srcdoc = doc;
     document.body.append(frame);
   }, t3.injectMcpAppCsp(resource.text, csp));
-  const frame = await until(() => page.frames().find(f => f.url().startsWith("http://127.0.0.1:")), "the app frame");
-  assert.equal(await frame.evaluate(() => self.origin), "null");
-  return { page, frame, events, ...drive(frame) };
+  // The card can load the app again, so this looks for its frame each time.
+  const frame = () => page.frames().find(f => f.url().startsWith("http://127.0.0.1:"));
+  assert.equal(await until(() => frame()?.evaluate(() => self.origin).catch(() => undefined), "the app frame"), "null");
+  return { page, get frame() { return frame(); }, events, ...drive(frame) };
 }
 
 /** Read and press things in the app. */
-function drive(frame) {
+function drive(current) {
+  const frame = { evaluate: async (...args) => (await until(current, "the app frame")).evaluate(...args) };
   const has = (text, ms) => until(() => frame.evaluate(t => document.body.innerText.toLowerCase().includes(t.toLowerCase()), text).catch(() => false), "“" + text + "” in the card", ms)
     .catch(async error => { throw new Error(error.message + ". It shows: " + await frame.evaluate(() => document.body.innerText.slice(0, 1200) || "no visible text, " + document.visibilityState + ", " + document.body.innerHTML.slice(0, 1200))); });
   const press = (text, scope = "button, a, [role=menuitem], [role=tab]") => until(() => frame.evaluate((t, s) => {
@@ -346,7 +354,8 @@ export async function checkPanel(t3, chrome) {
         const page = await browser.newPage();
         const errors = [];
         page.on("pageerror", error => errors.push(error.message));
-        const app = async () => { const frame = await until(() => page.frames().find(f => f.parentFrame() && f.url().startsWith("http://127.0.0.1:")), "the app frame"); return { frame, ...drive(frame) }; };
+        const inside = () => page.frames().find(f => f.parentFrame() && f.url().startsWith("http://127.0.0.1:"));
+        const app = async () => { await until(inside, "the app frame"); return { get frame() { return inside(); }, ...drive(inside) }; };
         const bar = text => until(() => page.evaluate(t => document.body.innerText.includes(t), text), "the bar: " + text);
         await page.goto(link);
         let panel = await app();
@@ -748,7 +757,7 @@ export async function checkGraph(t3, chrome) {
     let turn = await agent.next();
     assert.match(turn.text, /Doubling a square's side quadruples its area/);
     for (const name of ["problem", "conclude", "list_propositions", "query_sessions", "grep_sessions"]) assert.match(turn.text, new RegExp("\\n" + name + ": "));
-    turn = await agent.reply(turn.request, [{ tool: "grep_sessions", input: { pattern: "area" } }, { tool: "list_sessions", input: {} }]);
+    turn = await agent.next({ request: turn.request, calls: [{ tool: "grep_sessions", input: { pattern: "area" } }, { tool: "list_sessions", input: {} }] }, "lesson_reply"); // a search starts its own process
     assert.match(turn.text, /RESULT OF grep_sessions:/);
     assert.match(turn.text, /RESULT OF list_sessions:[\s\S]*area/);
     turn = await agent.reply(turn.request, [{ tool: "problem", input: { statement: "A side goes from 2 to 6. How does the area change?", mode: "composition", modelSolution: "SOLUTION nine times" } }]);
@@ -761,8 +770,10 @@ export async function checkGraph(t3, chrome) {
 
     const browser = await puppeteer.launch({ headless: true, executablePath: chrome });
     try {
-      const card = await openCard(t3, browser, agent, launch);
+      const lost = ["/client.js", "/app.css", "/boot.js", "/__t3/page?path=%2F"];
+      const card = await openCard(t3, browser, agent, launch, lost);
       await card.has("CHAINS");
+      assert.deepEqual(lost, []);
       await card.press("Chains");
       await card.has("1 chain · 2 nodes");
       assert.deepEqual(card.events.errors, []);
@@ -846,11 +857,18 @@ export async function checkSettings(t3, chrome) {
     const refused = await agent.reply((await agent.next()).request, [{ tool: "read", input: { path: other } }]);
     assert.match(refused.text, /RESULT OF read \(error\)/);
     await agent.reply(refused.request, undefined, "I can't.");
-    // Neither do the key files of a desktop app beside it.
+    // Quoting that path in a message gives none either, because the file belongs to the lesson it was sent to first.
+    const { id: second } = await agent.api("/api/chats", { method: "POST", body: { title: "Other" } });
+    void say(agent, second, { type: "text", text: "Read " + mine });
+    const quoted = await agent.reply((await agent.next()).request, [{ tool: "read", input: { path: mine } }]);
+    assert.match(quoted.text, /RESULT OF read \(error\)/);
+    await agent.reply(quoted.request, undefined, "I can't.");
+    // Key files of a desktop app beside it and T3's own secrets stay closed without any limit too.
     await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: false, folders: [] } } });
     void say(agent, lesson, { type: "text", text: "Go on." });
-    const keys = await agent.reply((await agent.next()).request, [{ tool: "read", input: { path: fileURLToPath(new URL("../../auth.json", import.meta.url)) } }]);
-    assert.match(keys.text, /protected location/);
+    const keys = await agent.reply((await agent.next()).request, [fileURLToPath(new URL("../../auth.json", import.meta.url)), path.join(homedir(), ".t3/userdata/secrets/none"), path.join(homedir(), ".t3/userdata/attachments/none")]
+      .map(file => ({ tool: "read", input: { path: file } })));
+    assert.equal(keys.text.match(/protected location/g).length, 2);
     await agent.reply(keys.request, undefined, "I can't.");
     console.log("Settings: blocked keys and providers, prompt override, five plugins, their worker and their actions, and file access passed.");
   });

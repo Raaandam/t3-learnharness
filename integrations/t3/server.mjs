@@ -45,7 +45,7 @@ async function textOf(res) {
 async function join() {
   const host = JSON.parse(await readFile(path.join(dataDir, "t3-host.json"), "utf8"));
   if (host.port !== port) throw new Error("The running LearnHarness server uses another port.");
-  if (!await isHost(host)) throw new Error("Port " + port + " is used by another program.");
+  if (!await isHost(host)) throw new Error("Port " + port + " is used by another program, or by another or an earlier LearnHarness. In that case close its T3 threads, wait a minute and run npm run t3:setup.");
   const res = await request(host, "/__t3/session?name=" + encodeURIComponent(agentName()));
   if (res.statusCode !== 200) { res.destroy(); throw new Error("LearnHarness refused this session."); }
   // This stays open for the whole session. The server ends after the last one closes.
@@ -132,7 +132,7 @@ tool("lesson_stop", "Report a LearnHarness helper that could not finish.",
 tool("lesson_list", "List saved LearnHarness lessons, newest first.", {}, read, async () => answer(await ask("lessons", {})));
 // The access token goes to the card in _meta, which is not part of what the agent reads.
 tool("lesson_card", "Connect the LearnHarness card. Only the card can use this.", {}, { ...read, _meta: { ui: { visibility: ["app"] } } }, async () => {
-  const { token } = await connect();
+  const { token } = JSON.parse(await textOf(await request(await connect(), "/__t3/page-token")));
   return { content: [{ type: "text", text: "Connected." }], _meta: { learnharness: { url: origin + "/", token, client } } };
 });
 await server.connect(new StdioServerTransport());

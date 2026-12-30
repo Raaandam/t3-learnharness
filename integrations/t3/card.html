@@ -50,7 +50,7 @@
     if (!panel && displayMode !== "fullscreen") send({ method: "ui/notifications/size-changed", params: { height: HEIGHT } });
   }
   // The bar shows whether the T3 agent is listening and holds the choice about background work.
-  let state, problem, asked, timer;
+  let state, problem, asked, timer, started, reloading, reloads = 0;
   const part = (tag, props) => Object.assign(document.createElement(tag), props);
   const ask = data => app.contentWindow.postMessage(data, "*");
   const allow = (key, on) => ask({ learnharness: "background", key, on });
@@ -96,7 +96,7 @@
     app?.remove();
     app = undefined;
     status.textContent = error.message + " Send a message in this thread, then try again. ";
-    status.append(part("button", { textContent: "Try again", onclick: () => connect().catch(fail) }));
+    status.append(part("button", { textContent: "Try again", onclick: () => { reloads = 0; connect().catch(fail); } }));
   }
   /** Trade the link's code for access. The tab keeps it, so it can be reloaded. */
   async function openLink() {
@@ -111,6 +111,11 @@
     place = saved.place;
     return { ...saved, url: location.origin + "/" };
   }
+  /** The browser drops what it is loading when the PC's network changes. */
+  function reload() {
+    clearTimeout(reloading);
+    reloading = setTimeout(() => ++reloads < 4 ? connect().catch(fail) : fail(new Error("LearnHarness did not load.")), 1000);
+  }
   async function connect() {
     status.textContent = "Opening LearnHarness...";
     const { url, token, client } = panel ? await openLink() : (await rpc("tools/call", { name: "lesson_card", arguments: {} }))._meta.learnharness;
@@ -118,14 +123,21 @@
     app = document.createElement("iframe");
     app.allow = "fullscreen; clipboard-write" + (panel ? "; clipboard-read; microphone" : "");
     app.src = url + "#" + encodeURIComponent(JSON.stringify({ token, client, ...place }));
+    started = false;
+    app.onload = ({ target }) => setTimeout(() => { if (target === app && !started) reload(); }, 1000);
     document.body.append(app);
     status.textContent = "";
     show();
   }
   addEventListener("message", ({ source, data }) => {
     if (app && source === app.contentWindow) {
-      if (data?.learnharness === "lost") return fail(new Error("LearnHarness stopped."));
-      if (data?.learnharness === "status") { state = data; Object.assign(document.body.style, data.style); draw(); }
+      if (data?.learnharness === "lost") {
+        if (panel) sessionStorage.removeItem("learnharness"); // access ends with the server, so this needs a new link
+        return fail(new Error("LearnHarness stopped."));
+      }
+      if (data?.learnharness === "started") started = true;
+      else if (data?.learnharness === "failed") reload();
+      else if (data?.learnharness === "status") { state = data; Object.assign(document.body.style, data.style); draw(); }
       else if (["open", "download"].includes(data?.learnharness)) act(data.learnharness, data);
       return;
     }

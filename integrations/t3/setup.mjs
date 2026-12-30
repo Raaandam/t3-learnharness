@@ -41,16 +41,22 @@ const readJson = file => { try { return JSON.parse(readFileSync(file, "utf8")); 
 async function stopHost(dir = profile) {
   const host = readJson(path.join(dir, "t3-host.json"));
   if (!host) return;
-  if (!await isHost(host).catch(() => false)) {
+  const running = "LearnHarness is still running. Close the T3 threads that use it, wait a minute and run this again.";
+  let ours;
+  for (const deadline = Date.now() + 15_000; ours === undefined;) {
+    try { ours = await isHost(host); } catch (error) {
+      if (error.name !== "TimeoutError") return; // nothing uses the port
+      if (Date.now() > deadline) throw new Error(running); // a server that starts answers late
+    }
+  }
+  if (!ours) {
     const other = await fetch("http://127.0.0.1:" + host.port + "/__t3/boot", { signal: AbortSignal.timeout(3000) }).then(res => res.text(), () => "");
     if (!other.includes("This card is no longer connected.")) return;
-    throw new Error("An earlier version of LearnHarness is still running. Close the T3 threads that use it, wait a minute and run this again.");
+    throw new Error("Another or an earlier " + running);
   }
-  const answers = (name, method) => fetch("http://127.0.0.1:" + host.port + "/__t3/" + name, { method, headers: { "x-lh-t3": host.token }, signal: AbortSignal.timeout(3000) })
-    .then(res => res.ok, error => error.name === "TimeoutError");
-  await answers("stop", "POST");
-  for (const deadline = Date.now() + 15_000; await answers("boot", "GET"); await new Promise(resolve => setTimeout(resolve, 200)))
-    if (Date.now() > deadline) throw new Error("LearnHarness is still running. Close the T3 threads that use it, wait a minute and run this again.");
+  await fetch("http://127.0.0.1:" + host.port + "/__t3/stop", { method: "POST", headers: { "x-lh-t3": host.token }, signal: AbortSignal.timeout(3000) }).catch(() => {});
+  for (const deadline = Date.now() + 15_000; await isHost(host).catch(error => error.name === "TimeoutError"); await new Promise(resolve => setTimeout(resolve, 200)))
+    if (Date.now() > deadline) throw new Error(running);
 }
 
 /** True when npm already installed exactly what the lock file asks for. */
@@ -64,7 +70,7 @@ const plugins = path.join(root, "plugins");
 const pluginFolders = readdirSync(plugins).map(name => path.join(plugins, name)).filter(dir => existsSync(path.join(dir, "package-lock.json")));
 
 function dataFolders() {
-  const base = process.platform === "win32" ? process.env.APPDATA : process.platform === "darwin"
+  const base = process.platform === "win32" ? process.env.APPDATA ?? path.join(homedir(), "AppData/Roaming") : process.platform === "darwin"
     ? path.join(homedir(), "Library/Application Support") : process.env.XDG_CONFIG_HOME ?? path.join(homedir(), ".config");
   return [path.join(root, "data"), path.join(base, "LearnHarness", "data")].filter(hasLessons);
 }

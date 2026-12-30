@@ -44,11 +44,12 @@ await new Promise(resolve => server.once("error", error => {
   process.exit(error.code === "EADDRINUSE" ? 0 : 1);
 }).listen(port, "127.0.0.1", resolve));
 
-// The token stays the same after a restart, so an open card or panel can connect again.
+// T3 sessions use this token, also after a restart. Cards and panels get one that ends with this process.
 const hostFile = path.join(dataDir, "t3-host.json");
 let token;
 try { ({ token } = JSON.parse(readFileSync(hostFile, "utf8"))); } catch { /* first start */ }
 if (!/^[0-9a-f]{64}$/.test(token)) token = randomBytes(32).toString("hex");
+const pageToken = randomBytes(32).toString("hex");
 register({ tsconfig: path.join(root, "tsconfig.json") });
 const { installT3Host, T3_MODEL, T3_PROVIDER } = await import("../../src/agent/t3.ts");
 let lh;
@@ -68,7 +69,7 @@ const { isKnownAuthKey } = await import("../../src/core/auth-keys.ts");
 const { DICTATION_ENGINES } = await import("../../src/core/dictation.ts");
 const { fixedModel } = await import("../../src/core/settings-resolution.ts");
 const { fileAccessPolicy } = await import("../../src/server/file-access.ts");
-const { isSensitivePath, otherProfiles } = await import("../../src/agent/tools/fs-shared.ts");
+const { isSensitivePath, otherPrivate, otherProfiles } = await import("../../src/agent/tools/fs-shared.ts");
 const { setFileAccessPolicy } = await import("../../src/agent/tools/file-access.ts");
 const { headlessOverride, realHeadless, resolveChromeExecutablePath, runDemoOnPage } = await import("../../src/agent/subagents/headless.ts");
 
@@ -89,8 +90,9 @@ headlessOverride.current = { ...realHeadless,
 configureWorkerRequestAdmission(() => Number.MAX_SAFE_INTEGER);
 // Saved lessons and settings can name other models. Here every role uses the T3 agent.
 fixedModel.current = { provider: T3_PROVIDER, id: T3_MODEL };
-const settings = lh.readSettingsRecord();
-if (["strong", "cheap", "vision"].some(slot => settings?.models?.[slot]?.model?.provider !== T3_PROVIDER)) {
+// A damaged file stays as it is, so that it can be repaired.
+const { settings, dictationRoutingValid: intact } = lh.readSettingsSnapshot();
+if (intact && ["strong", "cheap", "vision"].some(slot => settings?.models?.[slot]?.model?.provider !== T3_PROVIDER)) {
   const slot = { model: fixedModel.current };
   lh.writeSettingsRecord({ version: 1, ...settings, models: { strong: slot, cheap: slot, vision: slot } });
 }
@@ -126,14 +128,19 @@ const page = router(Object.entries(pages));
 // of the desktop app, of a copy of the repository and of the T3 lessons that an import replaced.
 const apps = process.platform === "win32" ? process.env.APPDATA ?? path.join(homedir(), "AppData/Roaming") : process.platform === "darwin"
   ? path.join(homedir(), "Library/Application Support") : process.env.XDG_CONFIG_HOME ?? path.join(homedir(), ".config");
-for (const place of [root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")])
-  for (const dir of new Set([place, existsSync(place) ? realpathSync(place) : place])) otherProfiles.push({ authFile: path.join(dir, "auth.json"), data: path.join(dir, "data") });
-for (const name of readdirSync(path.dirname(dataDir))) if (name.startsWith(path.basename(dataDir) + "-before-import-")) {
-  const dir = path.join(path.dirname(dataDir), name);
-  otherProfiles.push({ authFile: path.join(dir, "auth.json"), data: dir });
+const real = file => { try { return realpathSync(file); } catch { return file; } };
+const replaced = readdirSync(path.dirname(dataDir)).filter(name => name.startsWith(path.basename(dataDir) + "-before-import-")).map(name => path.join(path.dirname(dataDir), name));
+for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")].map(dir => [dir, path.join(dir, "data")]), ...replaced.map(dir => [dir, dir])]) {
+  const file = path.join(dir, "auth.json");
+  // The folder or the file can be a link.
+  for (const authFile of new Set([file, path.join(real(dir), "auth.json"), real(file)])) otherProfiles.push({ authFile, data: authFile === file ? data : real(data) });
 }
+// T3's own state holds secrets too. The files that the learner attached in T3 stay readable.
+const t3Home = process.env.T3CODE_HOME || path.join(homedir(), ".t3");
+for (const home of new Set([t3Home, real(t3Home)]))
+  for (const state of ["userdata", "dev"]) otherPrivate.push({ folder: path.join(home, state), except: path.join(home, state, "attachments") });
 
-// The learner chose these files. When file access is limited to some folders, each stays readable in the lessons they sent it to.
+// The learner chose these files. When file access is limited to some folders, each stays readable in the lesson they sent it to.
 const lessonWork = new AsyncLocalStorage(), sentFile = path.join(dataDir, "t3-sent.json");
 const sent = readRecord(sentFile); // lesson -> the folders of its files
 const attachments = path.join(dataDir, "t3-files");
@@ -156,7 +163,7 @@ const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/htm
 // The card has no origin of its own, so every request is cross-origin. The token is what protects them.
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*",
   "access-control-expose-headers": "*", "access-control-max-age": "600", "x-content-type-options": "nosniff" };
-const authorized = given => /^[0-9a-f]{64}$/.test(given) && timingSafeEqual(Buffer.from(given), Buffer.from(token));
+const authorized = given => /^[0-9a-f]{64}$/.test(given) && [token, pageToken].some(known => timingSafeEqual(Buffer.from(given), Buffer.from(known)));
 /** Ways to connect another provider. T3's agents do the work here. Keys for search and speech services are welcome. */
 const connectsProvider = (route, { id, section }) => /\/api\/(subscriptions|claude-code|antigravity|custom-provider)\//.test(route) ||
   ["claudeCode", "antigravity"].includes(section) || /\/api\/keys\/./.test(route) && !!id && !isKnownAuthKey(id) && !DICTATION_ENGINES.some(({ keyId }) => keyId === id);
@@ -233,13 +240,21 @@ async function callApi(req, res, url, client) {
     // Renaming or deleting a lesson and turning a figure's colors are no work on it.
     if (client) relay.own(client, req.method === "POST" && !url.pathname.endsWith("/artifact-ui") ? key : undefined);
   }
-  if (key && req.method === "POST" && Buffer.isBuffer(body) && body.includes("t3-files")) {
-    sent[key] = [...new Set([...sent[key] ?? [], ...readdirSync(attachments).filter(id => body.includes(id))])];
-    writeFileSync(sentFile + ".tmp", JSON.stringify(sent));
-    renameSync(sentFile + ".tmp", sentFile);
+  // A file belongs to the first lesson it is sent to. A message can quote the path of another lesson's file.
+  const files = key && req.method === "POST" && Buffer.isBuffer(body) && body.includes("t3-files")
+    ? readdirSync(attachments).filter(id => body.includes(id) && !Object.values(sent).flat().includes(id)) : [];
+  if (files.length) sent[key] = [...sent[key] ?? [], ...files];
+  let response;
+  try {
+    response = await lessonWork.run(key, () => relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
+      { params: Promise.resolve(found.params) })));
+  } finally {
+    if (files.length) {
+      if (!response?.ok) sent[key] = sent[key].filter(id => !files.includes(id)); // the original refused the message
+      writeFileSync(sentFile + ".tmp", JSON.stringify(sent));
+      renameSync(sentFile + ".tmp", sentFile);
+    }
   }
-  const response = await lessonWork.run(key, () => relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
-    { params: Promise.resolve(found.params) })));
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...cors });
   if (!response.body) return res.end();
   // This also ends the original stream when the card closes.
@@ -308,7 +323,7 @@ async function handle(req, res) {
     const { code } = await jsonOf(req);
     const link = links.get(code);
     links.delete(code);
-    return link ? sendJson(res, { ...link, token }) : sendJson(res, { error: "This link was already used or is too old." }, 403);
+    return link ? sendJson(res, { ...link, token: pageToken }) : sendJson(res, { error: "This link was already used or is too old." }, 403);
   }
   const ticket = /^\/__t3\/file\/([\w-]+)$/.exec(pathname)?.[1];
   if (ticket) {
@@ -348,6 +363,7 @@ async function handle(req, res) {
     case "/__t3/stop": // setup replaces this version
       res.on("finish", () => process.exit(0));
       return sendJson(res, { stopped: true });
+    case "/__t3/page-token": return sendJson(res, { token: pageToken });
     case "/__t3/boot": return sendJson(res, { ...lh.readThemeBoot(), storage, files: { dir: attachments, separator: path.sep } });
     case "/__t3/attach": {
       const file = path.resolve(attachments, url.searchParams.get("path"));

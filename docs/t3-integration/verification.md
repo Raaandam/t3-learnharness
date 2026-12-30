@@ -47,10 +47,10 @@ They use T3's own card code and its sandbox in headless Chrome, with scripted ag
 | `checkLesson` | Card, original question controls, grading, refused tools, side question without spoilers, dismissal, pictures, attachments, copies without key files, small and large exports, wake-up, resume |
 | `checkPanel` | One-time link, reload, answers, restart of a T3 session, dictation with a microphone and a transcription server |
 | `checkBackground` | Permission per lesson, original worker, delivery to the teacher, usage limit, change of provider |
-| `checkArtifacts` | Figure, demo and PDF workers, forced visual check, demo test in a browser, text and pictures of PDF pages |
+| `checkArtifacts` | Figure, demo and PDF workers, forced visual check, demo test in a browser, text and pictures of PDF pages, an unfinished PDF job after a restart |
 | `checkRelay` | History summaries reach their own lesson, waiting jobs don't block others, the limit for helpers, stopping a helper while its tool runs or while a review waits, plugin work in the thread that asked for it, a changed provider, unfinished work after a restart stays with its lesson's thread, switching between lessons, pages that fit in any language |
-| `checkGraph` | Notes import, extraction, separate review, practice from the graph, lesson evidence |
-| `checkSettings` | Keys in the environment and other providers stay unused, model keys are refused, prompt settings, five plugins, a TikZ drawing, "Add to Notes" in a lesson, settings screen |
+| `checkGraph` | Notes import, extraction, separate review, practice from the graph, lesson evidence, and a card that loads again after dropped requests |
+| `checkSettings` | Keys in the environment and other providers stay unused, model keys are refused, prompt settings, five plugins, a TikZ drawing, "Add to Notes" in a lesson, settings screen, limited file access with attached files, key files of another profile |
 | `regression.mjs` | 571 upstream tests of the areas this version touches |
 
 ## Run the tests

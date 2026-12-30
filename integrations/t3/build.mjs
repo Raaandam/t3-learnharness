@@ -98,5 +98,5 @@ await mkdir(out, { recursive: true });
 await writeFile(path.join(out, "app.css"), styles);
 await writeFile(path.join(out, "index.html"), `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>LearnHarness</title>
-<link rel="stylesheet" href="/app.css"><link rel="stylesheet" href="/client.css"></head>
+<link rel="stylesheet" href="/app.css" onerror="parent.postMessage({ learnharness: 'failed' }, '*')"></head>
 <body class="min-h-dvh antialiased"><div id="root" style="display:contents"></div><script type="module" src="/boot.js"></script></body></html>`);

@@ -198,7 +198,7 @@ export class Relay {
   connect(id, name) {
     const agent = this.#clients.get(id) ?? { id, state: "away", since: Date.now(), sessions: 0 };
     this.#clients.set(id, Object.assign(agent, { sessions: agent.sessions + 1 }));
-    const changed = this.#names.get(id) !== name;
+    const changed = this.#names.has(id) && this.#names.get(id) !== name;
     this.#names.set(id, name);
     this.#last ??= id;
     const ofThread = lane => (lane.client ?? lane.from) === id;
