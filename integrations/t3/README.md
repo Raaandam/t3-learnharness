@@ -31,7 +31,7 @@ Then start a **new** thread in any project and write, for example:
 npm run t3:setup -- --import
 ```
 
-This copies the lessons, knowledge graph, settings and plugins of an installed LearnHarness into the T3 version. The original stays as it is. Keys and sign-ins are not copied, also not those of plugins. If LearnHarness keeps its data somewhere else, put the folder after `--import`.
+This copies the lessons, knowledge graph, settings and plugins of an installed LearnHarness into the T3 version. The original stays as it is. Keys and sign-ins are not copied, also not those of plugins. If LearnHarness keeps its data somewhere else, put the folder after `--import`. Import before your first lesson in T3 if you can: the copy replaces the lessons you already have in T3 and doesn't merge the two. Setup keeps the replaced ones in a folder next to it and prints its name.
 
 ### Update
 
@@ -55,7 +55,7 @@ Everything happens in the app: questions, confidence, thinking fields, side ques
 
 **Voice.** The browser gives no microphone to a page inside a T3 card, so use "Browser panel" for dictation. T3 asks for the microphone once. Choose a speech service, or the local Parakeet model, in the LearnHarness settings.
 
-**Files.** The paperclip and drag and drop accept files and folders. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in `t3-files` in its data folder. Known key files and folders, such as `.env` and `.ssh`, are not copied. A single key file from such a folder is copied if you attach it by itself. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel.
+**Files.** The paperclip and drag and drop accept files and folders. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in `t3-files` in its data folder. Known key files and folders, such as `.env` and `.ssh`, are not copied. A single key file from such a folder is copied if you attach it by itself. If you limit file access to some folders in the settings, a lesson can still read the files you attached to it. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel.
 
 **Several threads.** All threads share one local server and one set of lessons. To continue an old lesson, open it from the home screen, or ask the agent to list your lessons.
 

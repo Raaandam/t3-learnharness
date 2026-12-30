@@ -574,6 +574,13 @@ export async function checkRelay() {
   await rest;
   await rm(file + ".old");
 
+  // An agent that takes long between two calls still ends its turn when the time is over.
+  const slow = new Relay({ file: file + ".slow", titleOf: key => key, idleMs: 11_000 });
+  slow.connect("s", "claude-code");
+  assert.match((await slow.next("s", { wait: 20 })).text, /Call lesson_next again/);
+  await delay(9000);
+  assert.match((await slow.next("s", { wait: 20_000 })).text, /End your turn/);
+
   relay.automate("b", two, true);
   // After a restart, work of a lesson waits for its own thread, also when another thread is used first.
   const later = new Relay({ file, titleOf: key => key });
@@ -747,13 +754,13 @@ export async function checkGraph(t3, chrome) {
 }
 
 export async function checkSettings(t3, chrome) {
-  await withProfile(async start => {
+  await withProfile(async (start, profile) => {
     const agent = await start("claude-code");
     const launch = await agent.call("lesson_open", {});
     // No key from this PC is used, and T3 is the only model offered.
     assert(!JSON.stringify(await agent.api("/api/keys")).includes('"source":"env"'));
     const models = await agent.api("/api/models");
-    assert.deepEqual(models.models.map(m => [m.provider, m.id, m.cost]), [["t3", "agent", null]]);
+    assert.deepEqual(models.models.map(m => [m.provider, m.id, m.cost, m.contextWindow]), [["t3", "agent", null, null]]);
     assert.deepEqual(models.providers.map(p => p.id), ["t3"]);
     for (const route of ["subscriptions", "%73ubscriptions", "custom-provider", "claude-code", "antigravity", "keys/OPENROUTER_API_KEY"]) await assert.rejects(agent.api("/api/" + route), / 403 /);
 
@@ -767,6 +774,16 @@ export async function checkSettings(t3, chrome) {
     const turn = await agent.next();
     assert.match(turn.text, /OVERRIDE: speak like a carpenter\./);
     await agent.reply(turn.request, undefined, "Measure twice.");
+
+    // With file access limited to no folder at all, a lesson still reads the files attached to it, and no other.
+    await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: true, folders: [] } } });
+    const [mine, other] = ["attached1", "attached2"].map(id => path.join(profile.dir, "t3-files", id, "notes.md"));
+    for (const file of [mine, other]) await agent.api("/__t3/attach?path=" + path.basename(path.dirname(file)) + "/notes.md", { method: "POST", body: "TEXT OF " + path.basename(path.dirname(file)) });
+    void say(agent, lesson, { type: "text", text: "Read " + mine });
+    const files = await agent.reply((await agent.next()).request, [mine, other].map(file => ({ tool: "read", input: { path: file } })));
+    assert.match(files.text, /TEXT OF attached1/);
+    assert.doesNotMatch(files.text, /TEXT OF attached2/);
+    await agent.reply(files.request, undefined, "Read.");
 
     // All five plugins start, and one opens inside the card.
     const { plugins } = await agent.api("/api/plugins");

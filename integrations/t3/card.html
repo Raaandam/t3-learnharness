@@ -67,7 +67,7 @@
     clearTimeout(timer);
     // Ask T3 once per request. T3 shows its own confirmation.
     if (!panel && away && asked !== waiting) timer = setTimeout(() => { asked = waiting; wake(); }, 1500);
-    else if (agent === "working" && waiting) timer = setTimeout(draw, 10000);
+    else if (agent === "working" && waiting && !slow) timer = setTimeout(draw, Math.max(1000, since + 90100 - Date.now()));
     // One choice per lesson. Outside a lesson, the ones for imported notes and plugins, once they were used.
     const choices = lesson ? [[lesson, "in this lesson"]] : shared.filter(([key]) => automation[key]);
     const labels = choices.flatMap(([key, where]) => {

@@ -241,12 +241,14 @@ export class Relay {
     }
     const agent = this.#agent(client);
     if (full) for (const lane of this.#lanes.values()) if (lane.kind === "main" && this.#clientOf(lane) === client) lane.seen = [];
+    // A slow agent goes on with its ten minutes. One that comes back later starts new ones.
+    if (agent.state === "away" && Date.now() - agent.since > MINUTE) agent.idleSince = undefined;
     this.#state(agent, "listening");
     const began = agent.idleSince ?? Date.now();
     let result;
     try {
       const name = this.#names.get(client);
-      result = await this.#until(() => { this.verify(client, name); return this.#pick(client); }, Math.min(wait, began + this.#idle - Date.now()), signal);
+      result = await this.#until(() => { this.verify(client, name); return this.#pick(client); }, Math.max(0, Math.min(wait, began + this.#idle - Date.now())), signal);
       if (result) {
         agent.idleSince = undefined;
         return result;
@@ -263,7 +265,6 @@ export class Relay {
       const { since } = agent;
       if (result && idleSince) setTimeout(() => {
         if (agent.since !== since || agent.state !== "listening") return;
-        agent.idleSince = undefined;
         this.#state(agent, "away");
       }, BETWEEN).unref();
     }
@@ -398,7 +399,7 @@ export class Relay {
   /** Whether the learner allowed background work, for the provider this client has. */
   #suits(key, client) {
     const choice = this.#automation[key], name = this.#names.get(client);
-    if (!choice?.on) return false;
+    if (choice?.on !== true) return false;
     if (!name || name === choice.provider) return true;
     if (!choice.provider) { // chosen before an agent connected
       choice.provider = name;
@@ -430,6 +431,13 @@ export class Relay {
     this.#changed();
   }
   #sweep() {
+    // Nothing else tells the cards when the agent that a review waits for has been silent for too long.
+    for (const lane of this.#lanes.values()) {
+      const stuck = lane.role === "auditor" && !!lane.request && !lane.issued && this.#idles(this.#clientOf(lane));
+      if (stuck === !!lane.stuck) continue;
+      lane.stuck = stuck;
+      this.#changed();
+    }
     for (const lane of this.#lanes.values()) {
       if (!lane.issued || Date.now() - lane.touched < this.#silent) continue;
       if (!lane.request) { if (!lane.known) this.#close(lane); continue; }
@@ -439,7 +447,7 @@ export class Relay {
     }
   }
   #state(agent, state) {
-    Object.assign(agent, { state, since: performance.timeOrigin + performance.now() });
+    Object.assign(agent, { state, since: Date.now() });
     this.#changed();
   }
   #save() {

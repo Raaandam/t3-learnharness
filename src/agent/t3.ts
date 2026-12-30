@@ -49,6 +49,7 @@ export function createT3Provider(host: T3Host): Provider {
 			input: ["text", "image"],
 			// Placeholders, not prices. T3 bills through the user's own subscription.
 			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			// Estimates for when the app shortens a long history. The interface shows no limit.
 			contextWindow: 200_000,
 			maxTokens: 32_000,
 		}],

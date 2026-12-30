@@ -2,9 +2,10 @@
 // server.mjs starts it when a T3 session needs it. It ends a minute after the last session, card and panel closed.
 import http from "node:http";
 import path from "node:path";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { glob, mkdir, readFile } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { Readable } from "node:stream";
@@ -57,6 +58,9 @@ const relay = new Relay({ file: path.join(dataDir, "t3-background.json"),
   ...(process.env.LH_T3_IDLE_MS ? { idleMs: Number(process.env.LH_T3_IDLE_MS) } : {}) });
 installT3Host(relay);
 lh = await import("../../src/server/index.ts");
+// The original looks for its own provider sign-ins, also only to list models. T3's agents do the work here, so it never reads any.
+const { configureWebSubscriptionRuntime } = await import("../../src/agent/subscription-runtime.ts");
+configureWebSubscriptionRuntime(undefined);
 const { configureWorkerRequestAdmission } = await import("../../src/agent/worker-request-admission.ts");
 const { initializePlugins } = await import("../../src/server/plugins.ts");
 const { isKnownAuthKey } = await import("../../src/core/auth-keys.ts");
@@ -117,12 +121,15 @@ for await (const file of glob("app/api/**/route.ts", { cwd: root })) files.push(
 const api = router(files.map(file => [path.posix.dirname(file).slice("app".length), pathToFileURL(path.join(root, file)).href]));
 const page = router(Object.entries(pages));
 
-// The learner chose these files, so they stay readable when file access is limited to some folders.
+// The learner chose these files. When file access is limited to some folders, each stays readable in the lessons that mention it.
+const lessonWork = new AsyncLocalStorage();
 const attachments = path.join(dataDir, "t3-files");
 mkdirSync(attachments, { recursive: true });
 setFileAccessPolicy(() => {
-  const policy = fileAccessPolicy();
-  return policy.restricted && !policy.error ? { ...policy, folders: [...policy.folders, attachments] } : policy;
+  const policy = fileAccessPolicy(), { key, message } = lessonWork.getStore() ?? {};
+  if (!policy.restricted || policy.error || !key) return policy;
+  const text = message + JSON.stringify(lh.getChat(key));
+  return { ...policy, folders: [...policy.folders, ...readdirSync(attachments).filter(id => text.includes(id)).map(id => path.join(attachments, id))] };
 });
 const storageFile = path.join(dataDir, "t3-browser.json");
 const storage = readRecord(storageFile); // window sizes and open tabs
@@ -201,9 +208,9 @@ async function callApi(req, res, url, client) {
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers))
     if (!["origin", "referer", "x-lh-t3", "x-lh-client"].includes(name) && !name.startsWith("sec-")) headers.set(name, value);
-  let body;
+  let body, key;
   if (!["GET", "HEAD"].includes(req.method)) {
-    let key = LESSON.exec(url.pathname)?.[0];
+    key = LESSON.exec(url.pathname)?.[0];
     if (req.headers["content-type"]?.startsWith("application/json")) {
       body = await bodyOf(req);
       try { key ??= JSON.parse(body).chatId; } catch { /* the route reports it */ }
@@ -211,8 +218,9 @@ async function callApi(req, res, url, client) {
     // Renaming or deleting a lesson and turning a figure's colors are no work on it.
     if (client) relay.own(client, req.method === "POST" && !url.pathname.endsWith("/artifact-ui") ? key : undefined);
   }
-  const response = await relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
-    { params: Promise.resolve(found.params) }));
+  const work = { key, message: Buffer.isBuffer(body) ? body.toString() : "" };
+  const response = await lessonWork.run(work, () => relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
+    { params: Promise.resolve(found.params) })));
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...cors });
   if (!response.body) return res.end();
   // This also ends the original stream when the card closes.
