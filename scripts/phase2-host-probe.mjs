@@ -43,7 +43,15 @@ for (const ts of [adapter("Antigravity"), source("packages/provider-acp/src/serv
 assert.match(source("apps/web/src/components/chat/McpAppFrame.tsx"), /sandbox="allow-scripts allow-forms"/);
 console.log("Source checks passed. App capture present on Codex and Claude, absent on agy.");
 
+if (process.argv.includes("--lesson")) {
+  const { checkLesson, checkArtifacts } = await import("../integrations/t3/check.mjs");
+  const shot = process.argv.find(a => a.startsWith("--screenshot="))?.slice(13);
+  await Promise.all([checkLesson(t3, chrome), checkArtifacts(t3, chrome, shot)]);
+}
+
 const uri = "ui://fixture/question";
+if (!process.argv.includes("--lesson")) await checkFixture();
+async function checkFixture() {
 const client = new Client({ name: "fixture-client", version: "1" });
 try {
   await client.connect(new StdioClientTransport({
@@ -72,7 +80,7 @@ try {
   console.log("Stdio discovery, metadata, grading and input checks passed.");
   const browser = await puppeteer.launch({ executablePath: chrome, headless: true });
   try {
-    await exerciseCard(await browser.newPage(), resource.text, launch);
+    await exerciseCard(await browser.newPage(), resource.text, launch, client);
   } finally {
     await browser.close();
   }
@@ -80,7 +88,9 @@ try {
   await client.close();
 }
 
-async function exerciseCard(page, html, launch) {
+}
+
+async function exerciseCard(page, html, launch, client) {
   const errors = [], replies = [], received = [], submissions = [], sizes = [];
   let mode = "inline", permitted = false;
   const host = t3.makeMcpAppHost({

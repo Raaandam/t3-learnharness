@@ -114,6 +114,18 @@ export function effectivePromptSegments(
 	return listSourceSegments(agent).map((segment) => readSegment(segment, switches));
 }
 
+/** Compose source/override segments in discovery order. Tool-gated doctrine
+ * follows actual registration, including any override at that segment key. */
+export function composeInstructions(kind: PromptAgent | "free", switches?: Record<string, boolean>, hasSessionMemory = false): string {
+	const segments = effectivePromptSegments(kind, switches ?? {});
+	return segments
+		.filter(segment => hasSessionMemory || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
+		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
+		.map((t) => t.trim())
+		.filter(Boolean)
+		.join("\n\n---\n\n");
+}
+
 type SourceSegment = ReturnType<typeof listSourceSegments>[number];
 
 function readSegment(segment: SourceSegment, switches: Record<string, boolean>): PromptSegmentInfo {

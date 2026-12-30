@@ -384,7 +384,7 @@ export function QuestionDockBar({
 }
 
 /** The expanded question: label, question, options, and the unified bottom row. */
-function QuestionDockForm({
+export function QuestionDockForm({
 	viewReader,
 	toolName,
 	toolCallId,
@@ -404,7 +404,9 @@ function QuestionDockForm({
 	workingRef,
 	layoutRequest,
 	onLayout,
-}: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
+}: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal" | "input"> & {
+	input: QuestionDockProps["input"] | { preparedQuestion: QuestionData };
+}) {
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
 	const { manager } = usePlugins();
@@ -419,6 +421,7 @@ function QuestionDockForm({
 	// correctness AND server/client render the same order (hydration-safe);
 	// the display order is snapshotted into the answer record at submit time.
 	const qd = useMemo<QuestionData>(() => {
+		if ("preparedQuestion" in input) return input.preparedQuestion;
 		const quizInput = kind === "quiz" ? (input as QuizToolInput) : null;
 		const askInput = kind === "ask" ? (input as AskToolInput) : null;
 		const explainInput = kind === "explain" ? (input as ExplainToolInput) : null;

@@ -1,5 +1,7 @@
 # LearnHarness inside T3 Code
 
+**[Phases 3 and 4](phase-3-4.md)** · Codex and Claude Code lessons and background work pass offline checks. Live worker runs are untested.
+
 **[Phase 2 results](phase-2.md)** · All three providers ran a live preview. The original question card passed an isolated submission test. No live T3 session mounted the card.
 
 ## Phase 1 architecture proposal

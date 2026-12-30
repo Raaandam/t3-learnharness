@@ -14,8 +14,8 @@
  * (prompts/practice/10-doctrine.md).
  */
 
-import { Type, type Static } from "typebox";
-import { practiceProblemInputSchema, practiceTargetParameters } from "../../core/practice-problems.ts";
+import type { Static } from "typebox";
+import { concludeInputObject, practiceProblemInputSchema, practiceTargetParameters } from "../../core/practice-problems.ts";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { resolveTargetId } from "../../core/chains.ts";
 import { readTool } from "./read.ts";
@@ -171,37 +171,7 @@ export function activePracticeProblemError(toolName: string) {
 
 // ─── conclude: the end of a problem ──────────────────────────────────────────
 
-export const concludeInputObject = Type.Object({
-	outcome: Type.Union(
-		[
-			Type.Literal("solved"),
-			Type.Literal("solvedWithHints"),
-			Type.Literal("movedOn"),
-			Type.Literal("surrendered"),
-			Type.Literal("dismissed"),
-		],
-		{ description: "REQUIRED — the outcome: solved, solvedWithHints, movedOn, or surrendered — bare words, no quotes (dismissed is synthesized, never yours)." },
-	),
-	verdict: Type.String({
-		description: "REQUIRED — the plain-language verdict: what was credited, where it broke. On a wrong answer: localize the break, do NOT give the correction.",
-	}),
-	rung: Type.Union(
-		[Type.Literal("R0"), Type.Literal("R1"), Type.Literal("R2"), Type.Literal("R3"), Type.Literal("R4"), Type.Literal("R5"), Type.Null()],
-		{ description: "REQUIRED — the hint-ladder rung the problem needed: R0 through R5, or null = no hint was given (bare, no quotes)." },
-	),
-	missClass: Type.Union(
-		[
-			Type.Literal("cue"),
-			Type.Literal("discrimination"),
-			Type.Literal("execution"),
-			Type.Literal("careless"),
-			Type.Literal("structural"),
-			Type.Null(),
-		],
-		{ description: "REQUIRED — the miss classification: cue, discrimination, execution, careless, or structural — or null = no miss (bare, no quotes)." },
-	),
-	retest: Type.Boolean({ description: "REQUIRED — true marks the problem for a fresh-surface retest before the session ends." }),
-});
+export { concludeInputObject } from "../../core/practice-problems.ts";
 
 export type ConcludeInput = Static<typeof concludeInputObject>;
 
