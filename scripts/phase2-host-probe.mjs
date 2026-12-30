@@ -2,13 +2,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
-import { gzipSync } from "node:zlib";
+import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import puppeteer from "puppeteer-core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { z } from "zod";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
 const revision = "ebfba7879195ab4d3e75bec0995c851ce61c3e08";
 const [repo, chrome, deps] = process.argv.slice(2);
@@ -45,169 +43,121 @@ for (const ts of [adapter("Antigravity"), source("packages/provider-acp/src/serv
 assert.match(source("apps/web/src/components/chat/McpAppFrame.tsx"), /sandbox="allow-scripts allow-forms"/);
 console.log("Source checks passed. App capture present on Codex and Claude, absent on agy.");
 
-const card = await build({
-  stdin: {
-    contents: `
-      import { createRoot } from "react-dom/client";
-      import { QuestionDock } from "./components/question-dock";
-      const input = {
-        question: "A square's side doubles. What happens to the area?",
-        nodeId: "synthetic", type: "check",
-        options: [{label:"It doubles",value:"two"}, {label:"It quadruples",value:"four"}],
-        correctAnswer: "four", explanation: "Two rows of two."
-      };
-      createRoot(document.getElementById("root")).render(
-        <QuestionDock toolName="quiz" toolCallId="fixture" input={input} expanded
-          onExpand={() => {}} onSubmit={answer => parent.postMessage({
-            jsonrpc:"2.0", id:"answer", method:"tools/call", params:{
-              name:"fixture_submit", arguments: {value:answer.answers[0].value, confidence:answer.confidence,
-              thinking:answer.thinking, correct:answer.correct}
-            }
-          }, "*")} />
-      );
-    `, loader: "tsx", resolveDir: process.cwd(),
-  },
-  define: { "process.env.NODE_ENV": '"production"', "process.env": "{}" },
-  minify: true, platform: "browser", bundle: true, write: false, jsx: "automatic",
-  // The core barrel also exports a Node-only coverage writer. It must tree-shake away.
-  plugins: [{
-    name: "omit-unused-builtins",
-    setup(builder) {
-      builder.onResolve({ filter: /^node:crypto$/ }, ({ path }) => ({ path, external: true, sideEffects: false }));
-    },
-  }], logLimit: 5,
-});
-assert(!card.outputFiles[0].text.includes("node:crypto"), "Node-only coverage code reached the card");
-const script = card.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
-const raw = '<!doctype html><div id="root"></div><script>' + script + '</script>';
-console.log("Unstyled QuestionDock HTML bytes", Buffer.byteLength(raw), "limit", t3.MCP_APP_MAX_HTML_BYTES);
-// Compress only the locally built, immutable fixture. Never interpret tool input as code.
-const payload = gzipSync(script, {level:9}).toString("base64");
-const html = `<!doctype html><div id="root"></div><script>
-  (async () => {
-    const bytes = Uint8Array.from(atob("${payload}"), c => c.charCodeAt(0));
-    const body = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-    const bundle = document.createElement("script");
-    bundle.textContent = await new Response(body).text();
-    document.head.appendChild(bundle);
-  })()
-</script>`;
-console.log("Packed fixture HTML bytes", Buffer.byteLength(html));
-assert(Buffer.byteLength(html) <= t3.MCP_APP_MAX_HTML_BYTES);
-
 const uri = "ui://fixture/question";
-const submissions = [];
-const server = new McpServer({ name: "fixture", version: "1" });
-server.registerTool("fixture_open", { _meta: { ui: { resourceUri: uri } } },
-  () => ({ content: [{ type: "text", text: "Synthetic question" }] }));
-server.registerResource("question", uri, { mimeType: t3.MCP_APP_MIME_TYPE },
-  () => ({ contents: [{ uri, mimeType: t3.MCP_APP_MIME_TYPE, text: html }] }));
-server.registerTool("fixture_submit", {
-  inputSchema: { value: z.string(), confidence: z.number(), thinking: z.string(), correct: z.boolean() },
-  _meta: { ui: { visibility: ["app"] } }, annotations: { readOnlyHint: false },
-}, (answer) => {
-  submissions.push(answer);
-  return { content: [{ type: "text", text: "Received" }] };
-});
 const client = new Client({ name: "fixture-client", version: "1" });
-const [a,b] = InMemoryTransport.createLinkedPair();
-await server.connect(a);
-await client.connect(b);
-const {tools} = await client.listTools();
-assert.equal(t3.mcpAppToolResourceUri(tools.find(t => t.name === "fixture_open")._meta), uri);
-assert(t3.mcpAppToolCallableByApp(tools.find(t => t.name === "fixture_submit")._meta));
-const launch = await client.callTool({ name: "fixture_open", arguments: {} });
-let mode = "inline", permitted = false;
-const replies = [];
-const host = t3.makeMcpAppHost({
-  app: { attachmentId: "fixture", server: "fixture", tool: "fixture_open", resourceUri: uri },
-  hostVersion: "offline", post: message => replies.push(message),
-  hostContext: () => ({ theme: "light", displayMode: mode, availableDisplayModes: ["inline", "fullscreen"] }),
-  readResource: params => client.readResource(params),
-  callTool: params => {
-    if (!permitted) return Promise.reject(new Error("Fixture approval declined"));
-    assert.equal(params.name, "fixture_submit");
-    return client.callTool(params);
-  },
-  requestDisplayMode: async next => (mode = next),
-});
-function request(id, method, params) {
-  host.receive({jsonrpc:"2.0", id, method, params});
-}
-async function reply(id) {
-  for (let i = 0; i < 100; i++) {
-    const match = replies.find(m => m.id === id);
-    if (match) return match;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  throw new Error("Missing reply " + id);
-}
-host.setToolCall({arguments:{}, result:launch});
-request(1, "ui/initialize", {appCapabilities:{availableDisplayModes:["inline","fullscreen"]}});
-assert.equal((await reply(1)).result.protocolVersion, t3.MCP_APP_PROTOCOL_VERSION);
-host.receive({jsonrpc:"2.0", method:"ui/notifications/initialized"});
-assert(replies.some(m => m.method === "ui/notifications/tool-result"));
-request(2, "resources/read", {uri});
-const resource = (await reply(2)).result.contents[0];
-assert.equal(resource.text, html);
-request(3, "ui/request-display-mode", {mode:"fullscreen"});
-assert.equal((await reply(3)).result.mode, "fullscreen");
-request(4, "tools/call", {name:"fixture_submit", arguments:{}});
-assert.match((await reply(4)).error.message, /declined/);
-request(5, "tools/call", {name:"fixture_submit", arguments:{text:"x".repeat(256*1024)}});
-assert.match((await reply(5)).error.message, /too large/);
-assert.equal(submissions.length, 0);
-permitted = true;
-
-// The outer test page supplies only the frame and message relay. No actual T3 session.
-const browser = await puppeteer.launch({executablePath: chrome, headless: true});
 try {
-  const page = await browser.newPage();
-  const errors = [];
-  page.on("pageerror", err => { errors.push(err.message); console.error(err.message.slice(0,250)); });
+  await client.connect(new StdioClientTransport({
+    command: process.execPath, args: [fileURLToPath(new URL("phase2-mcp.mjs", import.meta.url))],
+    cwd: fileURLToPath(new URL("../.phase2-tools/dist", import.meta.url)),
+  }));
+  const { tools } = await client.listTools();
+  assert.equal(t3.mcpAppToolResourceUri(tools.find(t => t.name === "fixture_open")._meta), uri);
+  const submit = tools.find(t => t.name === "fixture_submit");
+  assert(t3.mcpAppToolCallableByApp(submit._meta));
+  assert.deepEqual(submit._meta.ui.visibility, ["app"]);
+  const launch = await client.callTool({ name: "fixture_open", arguments: {} });
+  assert(!launch.isError);
+  const [resource] = (await client.readResource({ uri })).contents;
+  assert.equal(resource.mimeType, t3.MCP_APP_MIME_TYPE);
+  assert(Buffer.byteLength(resource.text) <= t3.MCP_APP_MAX_HTML_BYTES);
+  console.log("MCP App HTML bytes", Buffer.byteLength(resource.text));
+  const check = args => client.callTool({ name: "fixture_submit", arguments: args });
+  for (const args of [
+    { value: "two", confidence: 70, correct: true }, { value: "bad", confidence: 50 },
+    { value: null, confidence: 50 }, { value: "four" }, { value: "four", confidence: 110 },
+  ]) assert.equal((await check(args)).isError, true, JSON.stringify(args));
+  assert.deepEqual((await check({ value: "two", confidence: 0 })).structuredContent,
+    { correct: false, dontKnow: false, confidence: 0 });
+  assert.deepEqual((await check({ value: null })).structuredContent, { correct: false, dontKnow: true });
+  console.log("Stdio discovery, metadata, grading and input checks passed.");
+  const browser = await puppeteer.launch({ executablePath: chrome, headless: true });
+  try {
+    await exerciseCard(await browser.newPage(), resource.text, launch);
+  } finally {
+    await browser.close();
+  }
+} finally {
+  await client.close();
+}
+
+async function exerciseCard(page, html, launch) {
+  const errors = [], replies = [], received = [], submissions = [], sizes = [];
+  let mode = "inline", permitted = false;
+  const host = t3.makeMcpAppHost({
+    app: { attachmentId: "fixture", server: "learnharness", tool: "fixture_open", resourceUri: uri },
+    hostVersion: "offline",
+    post(message) {
+      replies.push(message);
+      page.evaluate(m => document.querySelector("iframe").contentWindow.postMessage(m, "*"), message)
+        .catch(err => errors.push(err.message));
+    },
+    hostContext: () => ({ theme: "light", displayMode: mode, availableDisplayModes: ["inline", "fullscreen"] }),
+    readResource: params => client.readResource(params),
+    callTool: params => {
+      if (!permitted) return Promise.reject(new Error("Fixture approval declined"));
+      assert.equal(params.name, "fixture_submit");
+      submissions.push(params.arguments);
+      return client.callTool(params);
+    },
+    onSizeChanged: size => sizes.push(size),
+    requestDisplayMode: async next => (mode = next),
+  });
+  host.setToolCall({ arguments: {}, result: launch });
+  page.on("pageerror", err => { errors.push(err.message); console.error(err.message.slice(0, 250)); });
   await page.setRequestInterception(true);
   page.on("request", req => req.abort());
-  await page.exposeFunction("relay", msg => host.receive(msg));
+  await page.exposeFunction("relay", msg => {
+    received.push(msg);
+    host.receive(msg);
+  });
   await page.evaluate(doc => {
     const frame = document.createElement("iframe");
     frame.sandbox = "allow-scripts allow-forms";
     frame.width = 720;
     frame.height = 640;
     window.addEventListener("message", event => {
-      if (event.source === frame.contentWindow && event.data?.id === "answer") window.relay(event.data);
+      if (event.source === frame.contentWindow && event.data?.jsonrpc === "2.0") window.relay(event.data);
     });
     frame.srcdoc = doc;
     document.body.append(frame);
-  }, t3.injectMcpAppCsp(resource.text));
+  }, t3.injectMcpAppCsp(html));
   const frame = await (await page.$("iframe")).contentFrame();
-  await frame.waitForSelector("button[data-kbdrow]", {timeout: 8000});
-  await frame.evaluate(() => {
-    const buttons = Array.from(document.querySelectorAll("button[data-kbdrow]"));
-    buttons.find(el => el.textContent.includes("quadruples")).click();
-  });
-  await frame.waitForSelector('input[type="range"]:enabled', {timeout: 5000});
+  await frame.waitForSelector("button[data-kbdrow]", { timeout: 8000 });
+  assert.equal(replies.find(m => m.id === 0)?.result.protocolVersion, t3.MCP_APP_PROTOCOL_VERSION);
+  assert(replies.some(m => m.method === "ui/notifications/tool-result"));
+  host.receive({ jsonrpc: "2.0", id: "fullscreen", method: "ui/request-display-mode", params: { mode: "fullscreen" } });
+  host.receive({ jsonrpc: "2.0", id: "large", method: "tools/call",
+    params: { name: "fixture_submit", arguments: { text: "x".repeat(256 * 1024) } } });
+  await frame.click("button[data-kbdrow]::-p-text(quadruples)");
+  await frame.waitForSelector('input[type="range"]:enabled', { timeout: 5000 });
   await frame.evaluate(() => {
     const el = document.querySelector('input[type="range"]');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value").set.call(el, "70");
-    el.dispatchEvent(new Event("input", {bubbles:true}));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "70");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await frame.focus('[data-testid="thinking-field"] :is(textarea,[contenteditable="true"])');
   await page.keyboard.type("Two rows");
   assert.equal(submissions.length, 0);
-  await frame.evaluate(() => document.querySelector("form").requestSubmit());
-  assert.equal((await reply("answer")).result.content[0].text, "Received");
-  assert.deepEqual(submissions, [{value:"four", confidence:70, thinking:"Two rows", correct:true}]);
-  assert.deepEqual(errors, []);
-  console.log("Original question and grading, sandbox, host relay and in-memory MCP passed", submissions);
-  const teardown = host.teardown();
+  assert.equal(replies.find(m => m.id === "fullscreen").result.mode, "fullscreen");
+  assert.match(replies.find(m => m.id === "large").error.message, /too large/);
+  const submit = () => frame.click('button[type="submit"]');
+  await submit();
+  await frame.waitForFunction(() => document.querySelector("#status").textContent.includes("retry"));
+  assert.equal(submissions.length, 0);
+  assert.match(replies.find(m => m.id === 1).error.message, /declined/);
+  permitted = true;
+  await submit();
+  await frame.waitForFunction(() => document.querySelector("#status").textContent.startsWith("Correct."));
+  assert(await frame.$eval("#root", el => el.inert));
+  await submit();
+  assert(sizes.some(s => s.height > 0));
+  await host.teardown();
   const end = replies.at(-1);
   assert.equal(end.method, "ui/resource-teardown");
-  host.receive({jsonrpc:"2.0", id:end.id, result:{}});
-  await teardown;
-  request(6, "ping", {});
-  assert(!replies.some(m => m.id === 6));
-} finally {
-  await browser.close();
-  await client.close();
-  await server.close();
+  assert(received.some(m => m.id === end.id && m.result));
+  assert.deepEqual(submissions, [{ value: "four", confidence: 70, thinking: "Two rows" }]);
+  host.receive({ jsonrpc: "2.0", id: "closed", method: "ping", params: {} });
+  assert(!replies.some(m => m.id === "closed"));
+  assert.deepEqual(errors, []);
+  console.log("Frame startup, resize, answer, denial, retry, grade, duplicate guard and teardown passed.");
 }
