@@ -1,6 +1,8 @@
 # LearnHarness inside T3 Code
 
-**Phase 1 · 30 December 2026 · Architecture for review**
+**[Phase 2 results](phase-2.md)** · All three providers ran a live preview. The original question card passed an isolated submission test. No live T3 session mounted the card.
+
+## Phase 1 architecture proposal
 
 **Full parity on unchanged T3 is blocked.** Use the existing T3 conversation to open an inline lesson workspace. Keep the original React controls and LearnHarness's server in charge of the lesson. Use an official agent for each real teaching or worker task. The enclosing chat should never repeat, grade or summarize a response the lesson agent already produced.
 
@@ -115,4 +117,4 @@ The two execution routes are alternatives. Neither should be an automatic fallba
 | Desktop, browser or embedded localhost | Closest original standalone behavior | Separate surface or mismatched origin. Blind embedding would expose an unauthenticated app. |
 | Upstream T3 additions | Close host gaps for multiple integrations | Depends on adoption. Cannot confer provider permissions or guarantee model quality. |
 
-**Decision.** Keep T3 upstream during the experiments. Require evidence from each provider separately. Seek upstream support only for proven missing capabilities. Do not ship a two-provider approximation as full parity.
+**Decision.** Keep T3 Code unmodified throughout the project. Test each provider independently. Record missing host capabilities as blockers and retest them when T3 ships an update. Do not ship a two-provider approximation as full parity.

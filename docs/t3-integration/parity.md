@@ -144,7 +144,9 @@ These are engineering assessments for **unchanged T3**, not test passes. Rows is
 | Durable live view after provider shutdown | X | X | X | T3 snapshots persist. Interactive reconnection needs a live session. |
 | Unattended background completion after MCP client exits | V | V | V | Requires independent owner, authorized execution and reliable reattachment. |
 
-## Minimum upstream changes by requirement
+## Host capabilities outside this project
+
+The following Phase 1 analysis describes what upstream support would require. Do not patch T3. See [Phase 2 results](phase-2.md) for the current evidence.
 
 1. **To display a lesson on agy**, implement capture and the optional listTools, callTool and readResource interface for trusted, configured MCP servers. Prefer a provider-independent capability in the existing [MCP gateway](https://github.com/pingdotgg/t3code/blob/ebfba7879195ab4d3e75bec0995c851ce61c3e08/apps/server/src/mcp/McpGateway.ts) rather than an agy-specific UI. Correlate actual server identity, checked tool metadata and call ID, then reuse snapshot capture, app-only visibility checks, approvals and the existing frame. First prove that ACP preserves enough call identity. If it does not, the gateway must observe the real server call and produce a verified app reference. No trusting model text. A boolean feature flag alone cannot work.
 2. **To restore dictation**, add an opt-in host microphone request with a visible indicator, start/stop consent, bounded audio transport and cancellation on teardown. Route samples only to the selected lesson transcription engine. For native folder paths add a separately permissioned picker or scoped file handles. Keep opaque frame isolation. A local native capture helper could avoid a T3 patch, with extra installation, permission and remote-device trade-offs.
