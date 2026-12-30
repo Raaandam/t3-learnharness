@@ -1,6 +1,7 @@
 // Offline checks with T3's own card host, its sandbox and scripted agents. No model runs.
-// Run them with scripts/phase2-host-probe.mjs --lesson.
+// test.mjs runs them.
 import assert from "node:assert/strict";
+import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -26,14 +27,14 @@ const freePort = () => new Promise(resolve => {
 class Session {
   #jobs = [];
   #turn;
-  static async start(profile, name) {
+  static async start(profile, name, thread = randomUUID()) {
     const session = new Session();
     session.mcp = new Client({ name, version: "1" });
     session.profile = profile;
     await session.mcp.connect(new StdioClientTransport({ command: process.execPath, stderr: "inherit",
       args: [fileURLToPath(new URL("server.mjs", import.meta.url))],
       // A key on this PC must never reach LearnHarness.
-      env: { ...process.env, GEMINI_API_KEY: "must-stay-unused", LH_T3_DATA_DIR: profile.dir, LH_T3_PORT: String(profile.port), LH_T3_WAIT_MS: "4000" } }));
+      env: { ...process.env, GEMINI_API_KEY: "must-stay-unused", T3CODE_THREAD_ID: thread, LH_T3_DATA_DIR: profile.dir, LH_T3_PORT: String(profile.port), LH_T3_WAIT_MS: "4000" } }));
     return session;
   }
   send(name, args = {}) { return this.mcp.callTool({ name, arguments: args }); }
@@ -95,7 +96,7 @@ export async function withProfile(run) {
   const profile = { dir: fileURLToPath(new URL("./dist/test-" + randomUUID() + "/", import.meta.url)), port: await freePort() };
   const sessions = [];
   try {
-    return await run(async name => { const s = await Session.start(profile, name); sessions.push(s); return s; }, profile);
+    return await run(async (name, thread) => { const s = await Session.start(profile, name, thread); sessions.push(s); return s; }, profile);
   } catch (error) {
     console.error(await readFile(path.join(profile.dir, "t3-host.log"), "utf8").then(log => log.slice(-3000), () => "No host log"));
     throw error;
@@ -146,6 +147,11 @@ export async function openCard(t3, browser, session, launch) {
   }, t3.injectMcpAppCsp(resource.text, csp));
   const frame = await until(() => page.frames().find(f => f.url().startsWith("http://127.0.0.1:")), "the app frame");
   assert.equal(await frame.evaluate(() => self.origin), "null");
+  return { page, frame, events, ...drive(frame) };
+}
+
+/** Read and press things in the app. */
+function drive(frame) {
   const has = (text, ms) => until(() => frame.evaluate(t => document.body.innerText.toLowerCase().includes(t.toLowerCase()), text).catch(() => false), "“" + text + "” in the card", ms)
     .catch(async error => { throw new Error(error.message + ". It shows: " + await frame.evaluate(() => document.body.innerText.slice(0, 1200))); });
   const press = (text, scope = "button, a, [role=menuitem], [role=tab]") => until(() => frame.evaluate((t, s) => {
@@ -153,7 +159,7 @@ export async function openCard(t3, browser, session, launch) {
     found?.click();
     return !!found;
   }, text, scope), "a control named " + text);
-  return { page, frame, events, has, press };
+  return { has, press };
 }
 
 const question = { question: "A square's side doubles. What happens to its area?", options: [{ label: "It doubles", value: "a" }, { label: "It becomes 4 times as big", value: "b" }],
@@ -272,6 +278,12 @@ export async function checkLesson(t3, chrome, shot) {
       turn = await agent.next();
       assert.match(turn.text, /RESULT OF quiz/);
 
+      // The card can move to T3's browser panel, where the microphone works.
+      await outer.evaluate(() => [...document.querySelectorAll("#bar button")].find(e => e.textContent === "Browser panel").click());
+      const { text: request } = await until(async () => { const r = await agent.next(); return /preview_open/.test(r.text) && r; }, "the panel request");
+      const [link] = /http:\/\/\S+/.exec(request);
+      assert.match(link, /\/panel#/);
+
       // Another T3 session can take the lesson over. It gets the whole history.
       const other = await start("codex-mcp-client");
       await other.call("lesson_open", { lesson });
@@ -285,6 +297,80 @@ export async function checkLesson(t3, chrome, shot) {
       console.log("Lesson: card, original tools, checks, side question, dismissal, images, export, wake and resume passed.");
     } finally { await browser.close(); }
   });
+}
+
+/** T3's browser panel: the only screen for Antigravity, and the one with a microphone for everyone. */
+export async function checkPanel(t3, chrome) {
+  const heard = [];
+  const speech = http.createServer(async (req, res) => {
+    let size = 0;
+    for await (const chunk of req) size += chunk.length;
+    heard.push([req.url, size]);
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ text: "nine unit squares" }));
+  }).listen(0, "127.0.0.1");
+  try {
+    await withProfile(async start => {
+      const thread = randomUUID();
+      let agent = await start("antigravity", thread);
+      const launch = await agent.call("lesson_open", { topic: "Teach me how area scales" });
+      const link = /Open (http:\/\/\S+) with T3's preview_open tool/.exec(launch.text)[1];
+      const { token } = (await agent.send("lesson_card"))._meta.learnharness;
+      assert(!JSON.stringify(launch.raw).includes(token));
+      const browser = await puppeteer.launch({ headless: true, executablePath: chrome, args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] });
+      try {
+        const page = await browser.newPage();
+        const errors = [];
+        page.on("pageerror", error => errors.push(error.message));
+        const app = async () => { const frame = await until(() => page.frames().find(f => f.parentFrame() && f.url().startsWith("http://127.0.0.1:")), "the app frame"); return { frame, ...drive(frame) }; };
+        const bar = text => until(() => page.evaluate(t => document.body.innerText.includes(t), text), "the bar: " + text);
+        await page.goto(link);
+        let panel = await app();
+        let turn = await agent.next();
+        assert.match(turn.text, /Teach me how area scales/);
+
+        // The link works once, the tab can be reloaded, and a new link works in the same tab.
+        const thief = await browser.newPage();
+        await thief.goto(link);
+        await until(() => thief.evaluate(() => document.body.innerText.includes("already used")), "the refusal of a used link");
+        await thief.close();
+        await page.reload();
+        panel = await app();
+        turn = await agent.reply(turn.request, [{ tool: "probe", input: question }], "Let's see what you know.");
+        await panel.has("What happens to its area?");
+        const again = /Open (http:\/\/\S+) with/.exec((await agent.call("lesson_panel", { lesson: /chat_\w+/.exec(launch.text)[0] })).text)[1];
+        await page.goto(again);
+        await delay(500);
+        panel = await app();
+        await panel.has("What happens to its area?");
+
+        // T3 ends the session and starts it again. The answer still reaches this thread, not one that is waiting.
+        await agent.close();
+        const other = await start("antigravity");
+        const elsewhere = other.call("lesson_next");
+        await panel.press("4 times as big");
+        await panel.press("Submit answer");
+        await bar('Send "continue" in this T3 thread');
+        assert(!(await elsewhere).request);
+        agent = await start("antigravity", thread);
+        turn = await agent.next();
+        assert.match(turn.text, /You are the model inside[\s\S]*RESULT OF probe/);
+        await agent.reply(turn.request, undefined, "Right.");
+
+        // Dictation: the original recorder, a microphone and a transcription server.
+        await agent.api("/api/settings/dictation", { method: "PUT", body: { engine: "custom", customBaseUrl: "http://127.0.0.1:" + speech.address().port + "/v1", customModel: "check", language: "en" } });
+        await panel.press("Dictate");
+        await until(() => panel.frame.$('[aria-label="Stop dictation"]'), "the recording");
+        await delay(1200);
+        await panel.frame.click('[aria-label="Stop dictation"]');
+        await until(() => panel.frame.evaluate(() => [...document.querySelectorAll("textarea, [contenteditable=true]")].some(e => (e.value ?? e.innerText).includes("nine unit squares"))), "the dictated text");
+        assert.equal(heard.length, 1);
+        assert(heard[0][0] === "/v1/audio/transcriptions" && heard[0][1] > 10_000, "real audio was sent");
+        assert.deepEqual(errors, []);
+        console.log("Panel: one-time link, reload, answers, session restart and dictation passed.");
+      } finally { await browser.close(); }
+    });
+  } finally { speech.close(); }
 }
 
 /** A lesson that has reached the teacher, without the card. */

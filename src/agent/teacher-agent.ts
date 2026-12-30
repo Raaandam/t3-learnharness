@@ -15,7 +15,7 @@ import {
 import { CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { PATHS } from "../../config.ts";
 import { APP_IDENTITY, piEngineFor, type PiEngine } from "./models.ts";
-import { composeInstructions, effectivePromptSegments, referencedPromptTexts, SAVED_SESSION_EVIDENCE_SEGMENT } from "./prompt-segments.ts";
+import { effectivePromptSegments, referencedPromptTexts, SAVED_SESSION_EVIDENCE_SEGMENT } from "./prompt-segments.ts";
 import {
 	askUserQuestionTool,
 	createFreeTools,
@@ -99,7 +99,17 @@ function sessionEvidenceDefaults(phase: SessionKindPhase, enabled: boolean, delt
 // mirrors this loader's rules, shared/ included). The agent imports it for
 // the static-file seam; the local fragment discovery helpers are retired.
 
-export { composeInstructions } from "./prompt-segments.ts";
+/** Compose source/override segments in discovery order. Tool-gated doctrine
+ * follows actual registration, including any override at that segment key. */
+export function composeInstructions(kind: AgentKind, switches?: Record<string, boolean>, hasSessionMemory = false): string {
+	const segments = effectivePromptSegments(kind, switches ?? {});
+	return segments
+		.filter(segment => hasSessionMemory || segment.path !== SAVED_SESSION_EVIDENCE_SEGMENT)
+		.map((s) => (s.enabled ? s.overrideText! : s.sourceText))
+		.map((t) => t.trim())
+		.filter(Boolean)
+		.join("\n\n---\n\n");
+}
 
 /** A string replaces the native phase fragments. An ordered recipe replaces
  * the whole phase prompt, including the shared base and appendix. Practice

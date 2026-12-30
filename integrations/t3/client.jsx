@@ -1,5 +1,5 @@
 // The original LearnHarness screens for the T3 lesson card.
-import { createElement, useEffect, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
@@ -40,13 +40,17 @@ function Page() {
 function CardBar() {
   const { href } = usePlace();
   const [status, setStatus] = useState();
+  const at = useRef();
+  at.current = href.split("?")[0]; // without ?prompt=, which would send the topic again
   useEffect(() => {
     const events = new EventSource("/__t3/status");
     let failures = 0;
     events.onmessage = ({ data }) => { failures = 0; setStatus(JSON.parse(data)); };
     events.onerror = () => { if (++failures > 2) { events.close(); tell({ learnharness: "lost" }); } };
     const choose = ({ source, data }) => {
-      if (source === parent && data?.learnharness === "background") void post("/__t3/background", { key: data.key, on: data.on });
+      if (source !== parent) return;
+      if (data?.learnharness === "background") void post("/__t3/background", { key: data.key, on: data.on });
+      if (data?.learnharness === "panel") void post("/__t3/to-panel", { path: at.current });
     };
     addEventListener("message", choose);
     return () => { events.close(); removeEventListener("message", choose); };

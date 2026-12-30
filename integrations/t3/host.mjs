@@ -16,6 +16,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const dist = fileURLToPath(new URL("./dist/", import.meta.url));
 const origin = "http://127.0.0.1:" + port;
 const EXIT_AFTER = 60_000;
+const PANEL_LINK_MS = 10 * 60_000;
 
 mkdirSync(dataDir, { recursive: true });
 process.env.LH_DATA_DIR = dataDir;
@@ -39,7 +40,11 @@ await new Promise(resolve => server.once("error", error => {
   process.exit(error.code === "EADDRINUSE" ? 0 : 1);
 }).listen(port, "127.0.0.1", resolve));
 
-const token = randomBytes(32).toString("hex");
+// The token stays the same after a restart, so an open card or panel can connect again.
+const hostFile = path.join(dataDir, "t3-host.json");
+let token;
+try { ({ token } = JSON.parse(readFileSync(hostFile, "utf8"))); } catch { /* first start */ }
+if (!/^[0-9a-f]{64}$/.test(token)) token = randomBytes(32).toString("hex");
 register({ tsconfig: path.join(root, "tsconfig.json") });
 const { installT3Host, T3_PROVIDER } = await import("../../src/agent/t3.ts");
 let lh;
@@ -99,6 +104,7 @@ const storageFile = path.join(dataDir, "t3-browser.json");
 let storage = {};
 try { storage = JSON.parse(readFileSync(storageFile, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
 const tickets = new Map(); // one download each
+const links = new Map(); // one panel each
 
 const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8", ".woff2": "font/woff2",
   ".woff": "font/woff", ".ttf": "font/ttf", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm", ".json": "application/json" };
@@ -180,38 +186,60 @@ async function callApi(req, res, url, client) {
   res.end();
 }
 
+/** A link that opens the app once in T3's browser panel. The agent sees it, so it doesn't hold the token. */
+function panelLink(client, path) {
+  const code = randomUUID();
+  links.set(code, { client, path });
+  setTimeout(() => links.delete(code), PANEL_LINK_MS).unref();
+  return origin + "/panel#" + code;
+}
+
 const agentCalls = {
   next: (client, input) => relay.next(client, input),
   reply: (client, input) => relay.reply(client, input),
   read: (client, { request, offset }) => relay.read(client, request, offset),
   stop: (client, { job, reason, detail }) => relay.stop(client, job, reason, detail),
-  async open(client, { topic, mode, lesson }) {
-    if (lesson) {
-      const chat = lh.getChat(lesson);
-      if (!chat) throw new Error("There is no saved lesson with that ID.");
-      relay.own(client, lesson);
-      return { path: "/chat/" + lesson, title: chat.title };
-    }
-    if (!topic) return { path: mode ? "/chat/new?mode=" + mode : "/" };
-    const response = await (await import(api("/api/chats").value)).POST(new Request(origin + "/api/chats", { method: "POST",
-      headers: { "content-type": "application/json" }, body: JSON.stringify({ title: topic, ...(mode === "practice" ? { kind: mode } : {}) }) }));
-    const { id, title } = await response.json();
-    relay.own(client, id);
-    return { path: "/chat/" + id + "?prompt=" + encodeURIComponent(topic), title, lesson: id };
+  async open(client, input) {
+    const place = await lessonFor(input);
+    relay.own(client, place.lesson);
+    return { ...place, panel: panelLink(client, place.path) };
   },
   lessons: () => ({ lessons: lh.listChats().slice(0, 50).map(({ id, title, kind }) => ({ lesson: id, title, mode: kind ?? "teach" })) }),
 };
+
+async function lessonFor({ topic, mode, lesson }) {
+  if (lesson) {
+    const chat = lh.getChat(lesson);
+    if (!chat) throw new Error("There is no saved lesson with that ID.");
+    return { path: "/chat/" + lesson, title: chat.title, lesson };
+  }
+  if (!topic) return { path: mode ? "/chat/new?mode=" + mode : "/" };
+  const response = await (await import(api("/api/chats").value)).POST(new Request(origin + "/api/chats", { method: "POST",
+    headers: { "content-type": "application/json" }, body: JSON.stringify({ title: topic, ...(mode === "practice" ? { kind: mode } : {}) }) }));
+  const { id, title } = await response.json();
+  return { path: "/chat/" + id + "?prompt=" + encodeURIComponent(topic), title, lesson: id };
+}
 
 let sessions = 0;
 let exit = setTimeout(() => process.exit(0), EXIT_AFTER);
 
 async function handle(req, res) {
   // A page on another site could point its own name at this PC.
-  if (req.headers.host !== "127.0.0.1:" + port) { res.writeHead(421); return res.end(); }
+  if (!["127.0.0.1:" + port, "localhost:" + port].includes(req.headers.host)) { res.writeHead(421); return res.end(); }
   if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
   const url = new URL(req.url, origin);
   const { pathname } = url;
   if (pathname === "/") return sendFile(res, "/index.html");
+  if (pathname === "/panel") {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-frame-options": "DENY" });
+    return res.end(await readFile(new URL("./card.html", import.meta.url)));
+  }
+  if (pathname === "/__t3/panel" && req.method === "POST") {
+    const { code } = await jsonOf(req);
+    const link = links.get(code);
+    links.delete(code);
+    return link ? sendJson(res, { ...link, token }) : sendJson(res, { error: "This link was already used or is too old." }, 403);
+  }
   const ticket = /^\/__t3\/file\/([\w-]+)$/.exec(pathname)?.[1];
   if (ticket) {
     const file = tickets.get(ticket);
@@ -266,6 +294,11 @@ async function handle(req, res) {
       relay.automate(client, key, on === true);
       return sendJson(res, relay.status(client));
     }
+    case "/__t3/to-panel": {
+      const { path } = await jsonOf(req);
+      relay.note(client, "The learner wants LearnHarness in T3's browser panel. Open " + panelLink(client, path) + " with T3's preview_open tool, then call lesson_next.");
+      return sendJson(res, {});
+    }
     case "/__t3/file": {
       const id = randomUUID();
       tickets.set(id, { data: await bodyOf(req), name: url.searchParams.get("name") || "download", type: req.headers["content-type"] ?? "application/octet-stream" });
@@ -284,5 +317,5 @@ async function handle(req, res) {
   }
 }
 
-writeFileSync(path.join(dataDir, "t3-host.json"), JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+writeFileSync(hostFile, JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
 ready();

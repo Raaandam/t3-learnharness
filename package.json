@@ -23,6 +23,7 @@
 		"plugins:setup": "node scripts/setup-plugins.mjs",
 		"plugins:build-authoring": "node scripts/build-plugin-authoring.mjs",
 		"plugins:build-core": "node scripts/build-core-plugins.mjs",
+		"t3:setup": "node integrations/t3/setup.mjs",
 		"t3:build": "npm run plugins:build-core && npm run plugins:build-authoring && node integrations/t3/build.mjs",
 		"desktop:dev": "concurrently -k \"npm run dev\" \"LH_DEV_URL=http://localhost:3000 electron .\"",
 		"dev:fresh": "bash scripts/dev-fresh.sh",

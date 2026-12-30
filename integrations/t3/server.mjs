@@ -16,12 +16,17 @@ const dataDir = process.env.LH_T3_DATA_DIR ?? here("./data/app");
 // The card declares this address before it opens, so the port can't be picked at run time.
 const port = Number(process.env.LH_T3_PORT ?? 47930);
 const origin = "http://127.0.0.1:" + port;
-const client = randomUUID();
+// T3 can restart a thread's session. The thread's ID keeps its lessons with it.
+const client = process.env.T3CODE_THREAD_ID || randomUUID();
 const uri = "ui://learnharness/app";
 const mimeType = "text/html;profile=mcp-app";
 
-const server = new McpServer({ name: "learnharness", version: "0.2.0" });
+const server = new McpServer({ name: "learnharness", version: "0.3.0" }, { instructions:
+  "LearnHarness is a tutor that runs inside T3 Code. When the user wants to learn, practise or continue a lesson with it, call lesson_open once, then lesson_next, and follow what it returns." });
 const agentName = () => server.server.getClientVersion()?.name ?? "unknown";
+// T3 shows cards for Codex and Claude Code. Other agents open the same app in T3's browser panel.
+const showsCards = () => /codex|claude/i.test(agentName());
+const openPanel = link => "Open " + link + " with T3's preview_open tool. If you don't have that tool, give the learner the link. It works once.";
 // Codex ends a tool call after about a minute. Claude Code allows 5 minutes without progress.
 const waitMs = () => Number(process.env.LH_T3_WAIT_MS ?? (/claude/i.test(agentName()) ? 240_000 : 45_000));
 
@@ -94,11 +99,13 @@ tool("lesson_open", "Open LearnHarness in T3. Give a topic to start a new lesson
   "Call it once per conversation, then call lesson_next and keep following what it returns.",
   { topic: z.string().trim().min(1).max(4000).optional(), mode: z.enum(["teach", "practice"]).optional(), lesson: z.string().max(100).optional() },
   { ...write, _meta: { ui: { resourceUri: uri }, "ui/resourceUri": uri } }, async input => {
-    const { path, title, lesson } = await ask("open", input);
-    return { content: [{ type: "text", text: "LearnHarness is open" + (title ? " at \"" + title + "\"" : "") +
-      (lesson ? ", lesson " + lesson : "") + ". The learner uses it in the card. Call lesson_next now." }],
+    const { path, title, lesson, panel } = await ask("open", input);
+    return { content: [{ type: "text", text: "LearnHarness is ready" + (title ? " at \"" + title + "\"" : "") + (lesson ? ", lesson " + lesson : "") + ". " +
+      (showsCards() ? "The learner uses it in the card." : openPanel(panel)) + " Now call lesson_next." }],
       structuredContent: { card: randomUUID(), path } };
   });
+tool("lesson_panel", "Show LearnHarness in T3's browser panel instead of the card, for example for voice input. Use it when the learner asks for the panel.",
+  { lesson: z.string().max(100).optional() }, write, async input => answer({ text: openPanel((await ask("open", input)).panel) + " Now call lesson_next." }));
 tool("lesson_next", "Wait for the next LearnHarness request and read it. A helper subagent passes its job. Set full to read everything again, " +
   "for example after your own context was shortened. If the request is incomplete, read the rest with lesson_read before you answer with lesson_reply.",
   { job: z.string().max(100).optional(), full: z.boolean().optional() }, write,

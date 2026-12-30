@@ -62,7 +62,8 @@ function describe(message, images) {
 
 export class Relay {
   #file; #titleOf; #silent; #idle;
-  #clients = new Map(); // one per T3 session: { id, name, state, since, idleSince }
+  #clients = new Map(); // one per open T3 thread: { id, name, state, since, idleSince, sessions }
+  #notes = new Map(); // client -> something its agent should do next
   #owners = new Map(); // lesson or source -> client
   #last; // the client the learner used last
   #runs = new Map(); // run id -> background run
@@ -99,7 +100,7 @@ export class Relay {
     const lesson = !run && /^chat_/.test(options?.sessionId ?? "") ? options.sessionId : undefined;
     const id = lesson ?? run?.runId ?? options?.sessionId ?? randomUUID();
     let lane = this.#lanes.get(id);
-    if (!lane) this.#lanes.set(id, lane = { id, known: !!run, role: run?.role, 
+    if (!lane) this.#lanes.set(id, lane = { id, known: !!run, role: run?.role,
       key: lesson ?? (/^chat_/.test(run?.sourceId ?? "") ? run.sourceId : run?.sourceId ? "notes" : "plugins"),
       kind: lesson ? "main" : run?.role === "sideQuestion" ? "side" : "worker",
       // The learner asked for these, or the lesson can't continue without them, as with a history summary.
@@ -124,10 +125,15 @@ export class Relay {
 
   // What the lesson card calls.
 
-  /** The learner used this session's card. */
+  /** The learner used this thread's card or panel. */
   own(client, key) {
     this.#last = client;
     if (key) this.#owners.set(key, client);
+  }
+  /** Ask this thread's agent to do something outside the lesson. */
+  note(client, text) {
+    this.#notes.set(client, { id: randomUUID(), text });
+    this.#changed();
   }
   automate(client, key, on) {
     if (on) this.#automation[key] = { on: true, provider: this.#clients.get(client)?.name };
@@ -139,9 +145,10 @@ export class Relay {
     const { name, state = "away", since } = this.#clients.get(client) ?? {};
     const held = {};
     for (const lane of mine) if (!this.#allowed(lane)) held[lane.key] = (held[lane.key] ?? 0) + 1;
-    const ready = mine.filter(l => l.kind === "main" || this.#allowed(l));
+    const ready = mine.filter(l => l.kind === "main" || this.#allowed(l)).map(l => l.request.id);
+    if (this.#notes.has(client)) ready.unshift(this.#notes.get(client).id);
     return { agent: name, state, since, connected: this.#clients.has(client),
-      ready: ready.map(l => l.request.id), automation: this.#automation,
+      ready, automation: this.#automation,
       held: Object.entries(held).map(([key, count]) => ({ key, count, title: SHARED[key] ?? this.#titleOf(key) })) };
   }
   subscribe(listener) {
@@ -151,15 +158,17 @@ export class Relay {
 
   // What T3 agents call.
 
+  /** T3 can end a thread's session and start it again later. The thread keeps its ID and its lessons. */
   connect(id, name) {
-    this.#clients.set(id, { id, name, state: "away", since: Date.now() });
+    const agent = this.#clients.get(id) ?? { id, state: "away", since: Date.now(), sessions: 0 };
+    this.#clients.set(id, Object.assign(agent, { name, sessions: agent.sessions + 1 }));
     this.#last ??= id;
     this.#changed();
     return () => {
+      if (--agent.sessions) return;
       this.#clients.delete(id);
-      for (const [key, owner] of this.#owners) if (owner === id) this.#owners.delete(key);
-      if (this.#last === id) this.#last = [...this.#clients.keys()].at(-1);
-      // A new session can pick up what this one left behind.
+      if (this.#last === id) this.#last = [...this.#clients.keys()].at(-1) ?? id;
+      // The next session of this thread starts without the history this one had.
       for (const lane of this.#lanes.values()) if (lane.client === id) Object.assign(lane, { client: undefined, issued: false, seen: [] });
       this.#changed();
     };
@@ -197,7 +206,7 @@ export class Relay {
   async reply(client, { request, text = "", calls = [], wait, signal }) {
     const lane = [...this.#lanes.values()].find(l => l.request?.id === request);
     if (!lane) return { text: "That request was stopped, so nothing was saved. The lesson agent calls lesson_next now. A helper ends its task." };
-    if (this.#clientOf(lane) !== client) throw new Error("This request belongs to another T3 session.");
+    if (this.#clientOf(lane) !== client) throw new Error("This request belongs to another T3 thread.");
     if (!text.trim() && !calls.length) throw new Error("Send text, calls or both.");
     const tools = toolsOf(lane.request.messages);
     const unknown = calls.find(call => !tools.has(call.tool));
@@ -230,6 +239,11 @@ export class Relay {
   }
 
   #pick(client) {
+    const note = this.#notes.get(client);
+    if (note) {
+      this.#notes.delete(client);
+      return { text: note.text };
+    }
     const mine = [...this.#lanes.values()].filter(l => l.request && this.#clientOf(l) === client);
     const jobs = mine.filter(l => l.kind !== "main" && !l.issued && this.#allowed(l));
     if (jobs.length) {
@@ -283,14 +297,14 @@ export class Relay {
   #lane(client, job) {
     const lane = this.#lanes.get(job);
     if (!lane || lane.kind === "main") throw new Error("This job is finished or was stopped. End your task now.");
-    if (this.#clientOf(lane) !== client) throw new Error("This job belongs to another T3 session. End your task now.");
+    if (this.#clientOf(lane) !== client) throw new Error("This job belongs to another T3 thread. End your task now.");
     if (!this.#allowed(lane)) throw new Error("The learner turned background work off. End your task now.");
     Object.assign(lane, { issued: true, touched: Date.now() });
     return lane;
   }
   #agent(client) {
     const agent = this.#clients.get(client);
-    if (!agent) throw new Error("This T3 session is not connected. Call lesson_open.");
+    if (!agent) throw new Error("This T3 thread is not connected. Call lesson_open.");
     return agent;
   }
   #clientOf(lane) {

@@ -14,8 +14,10 @@
 </style></head>
 <body><div id="status" role="status">Opening LearnHarness...</div><div id="bar"></div>
 <script>
-  // T3 talks to this page. This page shows the LearnHarness app and passes its few requests on to T3.
+  // In a T3 card, T3 talks to this page. It shows the LearnHarness app and passes its few requests on to T3.
+  // In T3's browser panel the same page stands alone, because T3 can't send messages for it there.
   const HEIGHT = 820;
+  const panel = parent === window;
   const status = document.querySelector("#status");
   const pending = new Map();
   let seq = 0, app, place;
@@ -28,7 +30,13 @@
     });
     send({ id, method, params });
   });
-  const requests = {
+  const requests = panel ? {
+    open: ({ url }) => window.open(url, "_blank", "noopener"),
+    download({ file: { resource, uri, name } }) {
+      const href = uri ?? URL.createObjectURL(new Blob([Uint8Array.from(atob(resource.blob), c => c.charCodeAt(0))], { type: resource.mimeType }));
+      part("a", { href, download: name ?? resource.name }).click();
+    },
+  } : {
     wake: () => rpc("ui/message", { role: "user", content: [{ type: "text", text: "Continue my LearnHarness lesson. Call lesson_next." }] }),
     open: ({ url }) => rpc("ui/open-link", { url }),
     download: ({ file }) => rpc("ui/download-file", { contents: [file] }),
@@ -39,12 +47,13 @@
   };
   function show({ mode, displayMode = mode } = {}) {
     if (displayMode) document.body.dataset.mode = displayMode;
-    if (displayMode !== "fullscreen") send({ method: "ui/notifications/size-changed", params: { height: HEIGHT } });
+    if (!panel && displayMode !== "fullscreen") send({ method: "ui/notifications/size-changed", params: { height: HEIGHT } });
   }
   // The bar shows whether the T3 agent is listening and holds the choice about background work.
   let state, problem, asked, timer;
   const part = (tag, props) => Object.assign(document.createElement(tag), props);
-  const allow = (key, on) => app.contentWindow.postMessage({ learnharness: "background", key, on }, "*");
+  const ask = data => app.contentWindow.postMessage(data, "*");
+  const allow = (key, on) => ask({ learnharness: "background", key, on });
   const wake = () => act("wake");
   async function act(name, data) {
     problem = undefined;
@@ -57,7 +66,7 @@
     const slow = agent === "working" && waiting && Date.now() - since > 90000;
     clearTimeout(timer);
     // Ask T3 once per request. T3 shows its own confirmation.
-    if (away && asked !== waiting) timer = setTimeout(() => { asked = waiting; wake(); }, 1500);
+    if (!panel && away && asked !== waiting) timer = setTimeout(() => { asked = waiting; wake(); }, 1500);
     else if (agent === "working" && waiting) timer = setTimeout(draw, 10000);
     const choice = automation[lesson];
     const box = part("input", { type: "checkbox", checked: !!choice?.on, onchange: event => allow(lesson, event.target.checked) });
@@ -65,14 +74,16 @@
       " start helper agents for research, figures, demos and your knowledge graph. They use your subscription." });
     label.append(box, "Background work in this lesson" + (held.some(({ key }) => key === lesson) ? " (waiting for you)" : ""));
     document.querySelector("#bar").replaceChildren(
-      part("span", { role: "status", textContent: problem ?? (away ? "T3 needs your confirmation to continue." : slow ? "The T3 agent has not replied yet."
+      part("span", { role: "status", textContent: problem ?? (away ? panel ? "Send \"continue\" in this T3 thread to go on." : "T3 needs your confirmation to continue." : slow ? "The T3 agent has not replied yet."
         : { working: "The T3 agent is working.", listening: "The T3 agent is ready.", away: "The T3 agent is paused until you answer." }[agent]) }),
-      ...(away || slow ? [part("button", { textContent: "Continue in T3", onclick: wake })] : []),
+      ...(!panel && (away || slow) ? [part("button", { textContent: "Continue in T3", onclick: wake })] : []),
       ...held.filter(({ key }) => key !== lesson).map(({ key, title }) =>
         part("button", { textContent: "Allow background work for " + title, onclick: () => allow(key, true) })),
       ...(choice?.reason ? [part("span", { textContent: choice.reason })] : []),
       ...(lesson ? [label] : []),
-      part("button", { textContent: document.body.dataset.mode === "fullscreen" ? "Exit full screen" : "Full screen", onclick: () => act("fullscreen") }));
+      ...(panel ? [] : [part("button", { textContent: "Browser panel", title: "Opens LearnHarness in T3's browser panel, where you can use your microphone.",
+        onclick: () => ask({ learnharness: "panel" }) }),
+      part("button", { textContent: document.body.dataset.mode === "fullscreen" ? "Exit full screen" : "Full screen", onclick: () => act("fullscreen") })]));
   }
   function fail(error) {
     clearTimeout(timer);
@@ -82,12 +93,25 @@
     status.textContent = error.message + " Send a message in this thread, then try again. ";
     status.append(part("button", { textContent: "Try again", onclick: () => connect().catch(fail) }));
   }
+  /** Trade the link's code for access. The tab keeps it, so it can be reloaded. */
+  async function openLink() {
+    const code = location.hash.slice(1);
+    let saved = JSON.parse(sessionStorage.getItem("learnharness"));
+    if (saved?.place.card !== code) {
+      const { error, token, client, path } = await (await fetch("/__t3/panel", { method: "POST", body: JSON.stringify({ code }) })).json();
+      if (error) throw new Error(error + " Ask your T3 agent to open the LearnHarness panel.");
+      saved = { token, client, place: { card: code, path } };
+      sessionStorage.setItem("learnharness", JSON.stringify(saved));
+    }
+    place = saved.place;
+    return { ...saved, url: location.origin + "/" };
+  }
   async function connect() {
     status.textContent = "Opening LearnHarness...";
-    const { url, token, client } = (await rpc("tools/call", { name: "lesson_card", arguments: {} }))._meta.learnharness;
+    const { url, token, client } = panel ? await openLink() : (await rpc("tools/call", { name: "lesson_card", arguments: {} }))._meta.learnharness;
     app?.remove();
     app = document.createElement("iframe");
-    app.allow = "fullscreen; clipboard-write";
+    app.allow = "fullscreen; clipboard-write" + (panel ? "; clipboard-read; microphone" : "");
     app.src = url + "#" + encodeURIComponent(JSON.stringify({ token, client, ...place }));
     document.body.append(app);
     status.textContent = "";
@@ -109,7 +133,11 @@
       connect().catch(fail);
     } else if (pending.has(data.id)) { pending.get(data.id)(data); pending.delete(data.id); }
   });
-  rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "LearnHarness", version: "0.2.0" },
+  if (panel) {
+    document.title = "LearnHarness";
+    addEventListener("hashchange", () => connect().catch(fail));
+    connect().catch(fail);
+  } else rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "LearnHarness", version: "0.3.0" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } })
     .then(({ hostContext }) => { show(hostContext); send({ method: "ui/notifications/initialized" }); }).catch(fail);
 </script></body></html>
