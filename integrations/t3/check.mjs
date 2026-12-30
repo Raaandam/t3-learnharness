@@ -5,7 +5,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -277,6 +277,15 @@ export async function checkLesson(t3, chrome, shot) {
       assert.deepEqual(card.events.messages, ["Continue my LearnHarness lesson. Call lesson_next."]);
       turn = await agent.next();
       assert.match(turn.text, /RESULT OF quiz/);
+
+      // Attached files get a local path that the original PDF reader can open.
+      const pdf = fileURLToPath(new URL("../../tests/fixtures/sample-3page.pdf", import.meta.url));
+      await (await card.frame.$('[data-testid="attach-files-input"]')).uploadFile(pdf);
+      const kept = await until(() => card.frame.evaluate(() => /[^"`]*t3-files[^"]*sample-3page\.pdf/.exec([...document.querySelectorAll("[data-file-path-input] *")].flatMap(e => [...e.attributes].map(a => a.value)).join('"'))?.[0]), "the attached path");
+      await until(async () => (await stat(kept).catch(() => ({ size: 0 }))).size === (await stat(pdf)).size, "the kept copy at " + kept);
+      const read = await agent.reply(turn.request, [{ tool: "pdf", input: { path: kept, question: "What is on page 1?" } }]);
+      assert.match(read.text, /RESULT OF pdf:/);
+      turn = read;
 
       // The card can move to T3's browser panel, where the microphone works.
       await outer.evaluate(() => [...document.querySelectorAll("#bar button")].find(e => e.textContent === "Browser panel").click());

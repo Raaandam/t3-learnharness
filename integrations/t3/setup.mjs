@@ -47,6 +47,16 @@ async function stopHost() {
   while (await running()) await new Promise(resolve => setTimeout(resolve, 200));
 }
 
+/** True when npm already installed exactly what the lock file asks for. */
+function installed(dir) {
+  const wanted = readJson(path.join(dir, "package-lock.json")).packages;
+  const present = readJson(path.join(dir, "node_modules", ".package-lock.json"))?.packages;
+  return !!present && Object.entries(wanted).every(([name, { version, optional, peer, link }]) =>
+    !name.startsWith("node_modules/") || optional || peer || (link ? present[name]?.link : present[name]?.version === version));
+}
+const plugins = path.join(root, "plugins");
+const pluginFolders = readdirSync(plugins).map(name => path.join(plugins, name)).filter(dir => existsSync(path.join(dir, "package-lock.json")));
+
 function dataFolders() {
   const base = process.platform === "win32" ? process.env.APPDATA : process.platform === "darwin"
     ? path.join(homedir(), "Library/Application Support") : process.env.XDG_CONFIG_HOME ?? path.join(homedir(), ".config");
@@ -121,8 +131,8 @@ try {
   env[PATH] = path.dirname(node) + path.delimiter + env[PATH];
   await stopHost();
   if (given) importData(given.slice("--import=".length));
-  run(process.execPath, [npm, "ci", "--include=dev", "--no-audit", "--no-fund"], env);
-  run(process.execPath, [npm, "run", "plugins:setup"], env);
+  if (!installed(root)) run(process.execPath, [npm, "ci", "--include=dev", "--no-audit", "--no-fund"], env);
+  if (!pluginFolders.every(installed)) run(process.execPath, [npm, "run", "plugins:setup"], env);
   run(process.execPath, [npm, "run", "t3:build"], env);
   const server = path.join(root, "integrations", "t3", "server.mjs");
   await test(node, server);

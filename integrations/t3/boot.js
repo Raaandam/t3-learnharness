@@ -2,13 +2,16 @@
 // storage and history, and every request to the local server needs the token added.
 const place = JSON.parse(decodeURIComponent(location.hash.slice(1)) || "{}");
 const { token, client, card } = place;
+const uploads = []; // attached files on their way to the local server
 const local = input => {
   const url = new URL(input instanceof Request ? input.url : input, location.href);
   return url.origin === new URL(location.href).origin ? url : undefined;
 };
 const nativeFetch = window.fetch.bind(window);
-window.fetch = (input, init) => {
-  if (!local(input)) return nativeFetch(input, init);
+window.fetch = async (input, init) => {
+  const url = local(input);
+  if (!url) return nativeFetch(input, init);
+  if (uploads.length && url.pathname.startsWith("/api/") && init?.method && init.method !== "GET") await Promise.all(uploads.splice(0));
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.set("x-lh-t3", token);
   headers.set("x-lh-client", client);
@@ -62,10 +65,65 @@ addEventListener("click", event => {
   else if (/^https?:$/.test(link.protocol) && !local(link.href)) { event.preventDefault(); window.open(link.href); }
 });
 
+// The original desktop app attaches files by their path. A page can't see paths, so the local
+// server keeps a copy of each attached file, and the original code gets the path of that copy.
+let attached = 0;
+function attach(folder, files) {
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8) + attached++;
+  const sent = Promise.resolve(files).then(files => Promise.all(files.map(async ([name, file]) => {
+    const res = await fetch("/__t3/attach?path=" + encodeURIComponent(id + "/" + name), { method: "POST", body: file });
+    if (!res.ok) throw new Error(name + " could not be attached.");
+  })));
+  sent.catch(() => {}); // the next message reports it
+  uploads.push(sent);
+  return { path: [boot.files.dir, id, folder].join(boot.files.separator), sent };
+}
+const MAX_FILES = 2000;
+async function filesIn(entry, path = entry.name, found = []) {
+  if (entry.isFile) found.push([path, await new Promise((resolve, reject) => entry.file(resolve, reject))]);
+  else for (const reader = entry.createReader(), next = () => new Promise((resolve, reject) => reader.readEntries(resolve, reject));;) {
+    const entries = await next();
+    if (!entries.length) break;
+    for (const child of entries) await filesIn(child, path + "/" + child.name, found);
+    if (found.length > MAX_FILES) throw new Error("This folder has too many files.");
+  }
+  return found;
+}
+const dropped = new Map(); // folder name -> entry
+addEventListener("drop", event => {
+  dropped.clear();
+  for (const item of event.dataTransfer?.items ?? []) {
+    const entry = item.webkitGetAsEntry?.();
+    if (entry?.isDirectory) dropped.set(entry.name, entry);
+  }
+}, true);
+const desktop = {
+  expandWindow() {},
+  openPluginsFolder: async () => { if (!(await post("/__t3/plugins-folder", {})).ok) throw new Error("The folder did not open."); },
+  getPathForFile(file) {
+    const folder = dropped.get(file.name);
+    return attach(file.name, folder ? filesIn(folder) : [[file.name, file]]).path;
+  },
+  chooseAttachmentFolder: () => new Promise((resolve, reject) => {
+    const input = Object.assign(document.createElement("input"), { type: "file", webkitdirectory: true });
+    input.oncancel = () => resolve(null);
+    input.onchange = () => {
+      const files = [...input.files].map(file => [file.webkitRelativePath, file]);
+      if (!files.length) return resolve(null);
+      if (files.length > MAX_FILES) return reject(new Error("This folder has too many files."));
+      const { path, sent } = attach(files[0][0].split("/")[0], files);
+      sent.then(() => resolve(path), reject);
+    };
+    input.click();
+  }),
+};
+
+let boot;
 const response = await fetch("/__t3/boot").catch(() => undefined);
 if (!response?.ok) tell({ learnharness: "lost" });
 else {
-  const boot = await response.json();
+  boot = await response.json();
+  window.lh = desktop;
   Object.defineProperty(window, "localStorage", { value: storage(Object.entries(boot.storage), (key, value) => void post("/__t3/storage", { key, value })) });
   Object.defineProperty(window, "sessionStorage", { value: storage([]) });
   document.documentElement.classList.add(boot.theme.mode);

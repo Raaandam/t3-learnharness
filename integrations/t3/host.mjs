@@ -3,10 +3,12 @@
 import http from "node:http";
 import path from "node:path";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { glob, readFile } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { glob, mkdir, readFile } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { register } from "tsx/esm/api";
 import { Relay } from "./relay.mjs";
@@ -100,6 +102,7 @@ for await (const file of glob("app/api/**/route.ts", { cwd: root })) files.push(
 const api = router(files.map(file => [path.posix.dirname(file).slice("app".length), pathToFileURL(path.join(root, file)).href]));
 const page = router(Object.entries(pages));
 
+const attachments = path.join(dataDir, "t3-files");
 const storageFile = path.join(dataDir, "t3-browser.json");
 let storage = {};
 try { storage = JSON.parse(readFileSync(storageFile, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -281,7 +284,20 @@ async function handle(req, res) {
       });
       return;
     }
-    case "/__t3/boot": return sendJson(res, { ...lh.readThemeBoot(), storage });
+    case "/__t3/boot": return sendJson(res, { ...lh.readThemeBoot(), storage, files: { dir: attachments, separator: path.sep } });
+    case "/__t3/attach": {
+      const file = path.resolve(attachments, url.searchParams.get("path"));
+      if (!file.startsWith(attachments + path.sep)) return sendJson(res, { error: "Not allowed" }, 400);
+      await mkdir(path.dirname(file), { recursive: true });
+      await pipeline(req, createWriteStream(file, { flags: "wx" }));
+      return sendJson(res, {});
+    }
+    case "/__t3/plugins-folder": {
+      const dir = path.join(dataDir, "plugins");
+      await mkdir(dir, { recursive: true });
+      spawn({ win32: "explorer", darwin: "open" }[process.platform] ?? "xdg-open", [dir], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+      return sendJson(res, {});
+    }
     case "/__t3/page": return renderPage(res, url.searchParams.get("path"));
     case "/__t3/storage": {
       const { key, value } = await jsonOf(req);
