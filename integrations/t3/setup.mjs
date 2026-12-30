@@ -122,6 +122,7 @@ try {
   await stopHost();
   if (given) importData(given.slice("--import=".length));
   run(process.execPath, [npm, "ci", "--include=dev", "--no-audit", "--no-fund"], env);
+  run(process.execPath, [npm, "run", "plugins:setup"], env);
   run(process.execPath, [npm, "run", "t3:build"], env);
   const server = path.join(root, "integrations", "t3", "server.mjs");
   await test(node, server);
