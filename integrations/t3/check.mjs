@@ -164,7 +164,9 @@ function drive(frame) {
     found?.click();
     return !!found;
   }, text, scope), "a control named " + text);
-  return { has, press };
+  // The original page ignores an answer while the turn that asked still ends. A learner is never that fast.
+  const answer = () => until(async () => { await press("Submit answer"); await delay(200); return frame.evaluate(() => !document.body.innerText.includes("Submit answer")); }, "the accepted answer");
+  return { has, press, answer };
 }
 
 const question = { question: "A square's side doubles. What happens to its area?", options: [{ label: "It doubles", value: "a" }, { label: "It becomes 4 times as big", value: "b" }],
@@ -206,7 +208,7 @@ export async function checkLesson(t3, chrome, shot) {
       await card.has("CONFIDENCE");
       if (shot) await card.page.screenshot({ path: shot });
       await card.press("4 times as big");
-      await card.press("Submit answer");
+      await card.answer();
       turn = await reply;
       assert.match(turn.text, /RESULT OF probe/);
       assert.deepEqual(card.events.errors, []);
@@ -281,7 +283,7 @@ export async function checkLesson(t3, chrome, shot) {
         return !!e;
       }), "the closed check");
       await card.press("4 times as big");
-      await card.press("Submit answer");
+      await card.answer();
       await until(() => card.events.messages.length, "the wake message");
       assert.deepEqual(card.events.messages, ["Continue my LearnHarness lesson. Call lesson_next."]);
       turn = await agent.next();
@@ -367,7 +369,7 @@ export async function checkPanel(t3, chrome) {
         const other = await start("antigravity");
         const elsewhere = other.call("lesson_next");
         await panel.press("4 times as big");
-        await panel.press("Submit answer");
+        await panel.answer();
         await bar('Send "continue" in this T3 thread');
         assert(!(await elsewhere).request);
         agent = await start("antigravity", thread);
