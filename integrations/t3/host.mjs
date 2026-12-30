@@ -1,0 +1,288 @@
+// Runs the original LearnHarness server code and pages on this PC for the T3 lesson card.
+// server.mjs starts it when a T3 session needs it. It ends when the last session leaves.
+import http from "node:http";
+import path from "node:path";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { glob, readFile } from "node:fs/promises";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
+import { Readable } from "node:stream";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { register } from "tsx/esm/api";
+import { Relay } from "./relay.mjs";
+
+const [dataDir, port] = [path.resolve(process.argv[2]), Number(process.argv[3])];
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const dist = fileURLToPath(new URL("./dist/", import.meta.url));
+const origin = "http://127.0.0.1:" + port;
+const EXIT_AFTER = 60_000;
+
+mkdirSync(dataDir, { recursive: true });
+process.env.LH_DATA_DIR = dataDir;
+process.env.LH_AUTH_FILE = path.join(dataDir, "auth.json");
+process.env.LH_IGNORE_ENV_KEYS = "1"; // T3 agents do the work, so keys on this PC stay unused
+process.env.NODE_ENV ??= "production";
+process.env.PORT = String(port);
+setDefaultAutoSelectFamilyAttemptTimeout(2000); // the original sets this in instrumentation.ts
+
+// Take the port first. If another session already started a host, this one is not needed.
+let ready;
+const started = new Promise(resolve => { ready = resolve; });
+const server = http.createServer((req, res) => void started.then(() => handle(req, res)).catch(error => {
+  console.error(req.method, req.url.split("?")[0], error);
+  if (!res.headersSent) res.writeHead(500, cors);
+  res.end();
+}));
+server.requestTimeout = 0;
+await new Promise(resolve => server.once("error", error => {
+  if (error.code !== "EADDRINUSE") console.error(error);
+  process.exit(error.code === "EADDRINUSE" ? 0 : 1);
+}).listen(port, "127.0.0.1", resolve));
+
+const token = randomBytes(32).toString("hex");
+register({ tsconfig: path.join(root, "tsconfig.json") });
+const { installT3Host, T3_PROVIDER } = await import("../../src/agent/t3.ts");
+let lh;
+const relay = new Relay({ file: path.join(dataDir, "t3-background.json"),
+  titleOf: key => lh.getChat(key)?.title ?? "a deleted lesson",
+  ...(process.env.LH_T3_IDLE_MS ? { idleMs: Number(process.env.LH_T3_IDLE_MS) } : {}) });
+installT3Host(relay);
+lh = await import("../../src/server/index.ts");
+const { slotsConfigured } = await import("../../src/core/index.ts");
+const { initializePlugins } = await import("../../src/server/plugins.ts");
+const { headlessOverride, realHeadless, resolveChromeExecutablePath, runDemoOnPage } = await import("../../src/agent/subagents/headless.ts");
+
+// Test demos in an installed Chrome. The original helper would download Electron on first use.
+headlessOverride.current = { ...realHeadless,
+  available: () => resolveChromeExecutablePath() !== null,
+  unavailableReason: () => resolveChromeExecutablePath() ? null : "No Chrome was found, so the demo can't be tested. Install Chrome or set CHROME_PATH.",
+  async runDemo(html, options) {
+    const { default: puppeteer } = await import("puppeteer-core");
+    const browser = await puppeteer.launch({ headless: true, executablePath: resolveChromeExecutablePath(), args: ["--disable-gpu"] });
+    try { return await runDemoOnPage(await browser.newPage(), html, options); } finally { await browser.close(); }
+  } };
+
+const settings = lh.readSettingsRecord();
+if (!slotsConfigured(settings?.models)) {
+  const slot = { model: { provider: T3_PROVIDER, id: "agent" } };
+  lh.writeSettingsRecord({ version: 1, ...settings, models: { strong: slot, cheap: slot, vision: slot, ...settings?.models } });
+}
+await initializePlugins().catch(error => console.error("Plugins failed to start:", error));
+const { pages, isNotFound } = await import(pathToFileURL(path.join(dist, "pages.mjs")).href);
+
+/** Match a path against Next's file routes. Fixed parts win over [name] parts. */
+function router(entries) {
+  const rank = parts => parts.map(p => p.startsWith("[...") ? 2 : p.startsWith("[") ? 1 : 0).join("");
+  const routes = entries.map(([route, value]) => ({ parts: route.split("/").filter(Boolean), value }))
+    .sort((a, b) => rank(a.parts) < rank(b.parts) ? -1 : 1);
+  return pathname => {
+    const given = pathname.split("/").filter(Boolean).map(decodeURIComponent);
+    for (const { parts, value } of routes) {
+      const params = {};
+      const rest = parts.at(-1)?.startsWith("[...");
+      if (rest ? given.length < parts.length : given.length !== parts.length) continue;
+      if (parts.every((part, i) => {
+        if (part.startsWith("[...")) params[part.slice(4, -1)] = given.slice(i);
+        else if (part.startsWith("[")) params[part.slice(1, -1)] = given[i];
+        else return part === given[i];
+        return true;
+      })) return { value, params };
+    }
+  };
+}
+const files = [];
+for await (const file of glob("app/api/**/route.ts", { cwd: root })) files.push(file.replaceAll("\\", "/"));
+const api = router(files.map(file => [path.posix.dirname(file).slice("app".length), pathToFileURL(path.join(root, file)).href]));
+const page = router(Object.entries(pages));
+
+const storageFile = path.join(dataDir, "t3-browser.json");
+let storage = {};
+try { storage = JSON.parse(readFileSync(storageFile, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+const tickets = new Map(); // one download each
+
+const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8", ".woff2": "font/woff2",
+  ".woff": "font/woff", ".ttf": "font/ttf", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm", ".json": "application/json" };
+// The card has no origin of its own, so every request is cross-origin. The token is what protects them.
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*",
+  "access-control-expose-headers": "*", "access-control-max-age": "600", "x-content-type-options": "nosniff" };
+const authorized = given => typeof given === "string" && given.length === token.length && timingSafeEqual(Buffer.from(given), Buffer.from(token));
+const bodyOf = async req => {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  return Buffer.concat(chunks);
+};
+const jsonOf = async req => JSON.parse((await bodyOf(req)).toString() || "{}");
+function sendJson(res, data, status = 200) {
+  res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...cors });
+  res.end(JSON.stringify(data));
+}
+const closed = res => {
+  const controller = new AbortController();
+  res.on("close", () => { if (!res.writableFinished) controller.abort(); });
+  return controller.signal;
+};
+
+async function sendFile(res, pathname) {
+  for (const dir of [path.join(dist, "app"), path.join(root, "public")]) {
+    const file = path.join(dir, pathname);
+    if (!file.startsWith(dir + path.sep)) continue;
+    try {
+      const data = await readFile(file);
+      res.writeHead(200, { "content-type": types[path.extname(file)] ?? "application/octet-stream", "cache-control": "no-cache", ...cors });
+      res.end(data);
+      return;
+    } catch (error) { if (!["ENOENT", "EISDIR"].includes(error.code)) throw error; }
+  }
+  res.writeHead(404, cors);
+  res.end();
+}
+
+/** Turn what an original page returns into data. The card renders it with the original components. */
+const element = node => Array.isArray(node) ? node.map(element)
+  : node?.$$typeof ? { type: node.type, key: node.key, props: Object.fromEntries(Object.entries(node.props).map(([k, v]) => [k, k === "children" ? element(v) : v])) } : node;
+async function renderPage(res, href) {
+  const url = new URL(href, origin);
+  const found = page(url.pathname);
+  try {
+    if (!found) return sendJson(res, { notFound: true });
+    const searchParams = Object.fromEntries([...new Set(url.searchParams.keys())].map(k => {
+      const all = url.searchParams.getAll(k);
+      return [k, all.length > 1 ? all : all[0]];
+    }));
+    sendJson(res, { page: element(await found.value({ params: Promise.resolve(found.params), searchParams: Promise.resolve(searchParams) })) });
+  } catch (error) {
+    if (!isNotFound(error)) throw error;
+    sendJson(res, error.redirect ? { redirect: error.redirect } : { notFound: true });
+  }
+}
+
+async function callApi(req, res, url, client) {
+  const found = api(url.pathname);
+  const handler = found && (await import(found.value))[req.method];
+  if (!handler) { res.writeHead(found ? 405 : 404, cors); return res.end(); }
+  const headers = new Headers();
+  for (const [name, value] of Object.entries(req.headers))
+    if (!["origin", "referer", "x-lh-t3", "x-lh-client"].includes(name) && !name.startsWith("sec-")) headers.set(name, value);
+  let body;
+  if (!["GET", "HEAD"].includes(req.method)) {
+    let key = /chat_[a-z0-9]+_[a-f0-9]{8}/.exec(url.pathname)?.[0];
+    if (url.pathname === "/api/chat") {
+      body = await bodyOf(req);
+      try { key = JSON.parse(body).chatId; } catch { /* the route reports it */ }
+    } else body = Readable.toWeb(req);
+    if (client) relay.own(client, key);
+  }
+  const response = await handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
+    { params: Promise.resolve(found.params) });
+  res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...cors });
+  if (response.body) for await (const chunk of response.body) if (!res.write(chunk) && !res.destroyed)
+    await new Promise(resolve => { res.once("drain", resolve); res.once("close", resolve); });
+  res.end();
+}
+
+const agentCalls = {
+  next: (client, input) => relay.next(client, input),
+  reply: (client, input) => relay.reply(client, input),
+  read: (client, { request, offset }) => relay.read(client, request, offset),
+  stop: (client, { job, reason, detail }) => relay.stop(client, job, reason, detail),
+  async open(client, { topic, mode, lesson }) {
+    if (lesson) {
+      const chat = lh.getChat(lesson);
+      if (!chat) throw new Error("There is no saved lesson with that ID.");
+      relay.own(client, lesson);
+      return { path: "/chat/" + lesson, title: chat.title };
+    }
+    if (!topic) return { path: mode ? "/chat/new?mode=" + mode : "/" };
+    const response = await (await import(api("/api/chats").value)).POST(new Request(origin + "/api/chats", { method: "POST",
+      headers: { "content-type": "application/json" }, body: JSON.stringify({ title: topic, ...(mode === "practice" ? { kind: mode } : {}) }) }));
+    const { id, title } = await response.json();
+    relay.own(client, id);
+    return { path: "/chat/" + id + "?prompt=" + encodeURIComponent(topic), title, lesson: id };
+  },
+  lessons: () => ({ lessons: lh.listChats().slice(0, 50).map(({ id, title, kind }) => ({ lesson: id, title, mode: kind ?? "teach" })) }),
+};
+
+let sessions = 0;
+let exit = setTimeout(() => process.exit(0), EXIT_AFTER);
+
+async function handle(req, res) {
+  // A page on another site could point its own name at this PC.
+  if (req.headers.host !== "127.0.0.1:" + port) { res.writeHead(421); return res.end(); }
+  if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
+  const url = new URL(req.url, origin);
+  const { pathname } = url;
+  if (pathname === "/") return sendFile(res, "/index.html");
+  const ticket = /^\/__t3\/file\/([\w-]+)$/.exec(pathname)?.[1];
+  if (ticket) {
+    const file = tickets.get(ticket);
+    tickets.delete(ticket);
+    if (!file) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { "content-type": file.type, "content-disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(file.name), "x-content-type-options": "nosniff" });
+    return res.end(file.data);
+  }
+  if (!pathname.startsWith("/api/") && !pathname.startsWith("/__t3/")) return sendFile(res, pathname);
+
+  // Scripts and pictures of plugins load through plain links, which can't carry the token.
+  const open = req.method === "GET" && (/^\/api\/plugins\/[^/]+\/assets\//.test(pathname) || /^\/api\/plugin-catalog\/[^/]+\/image$/.test(pathname));
+  if (!open && !authorized(req.headers["x-lh-t3"] ?? url.searchParams.get("t3token"))) return sendJson(res, { error: "This card is no longer connected." }, 403);
+  const client = req.headers["x-lh-client"] ?? url.searchParams.get("t3client") ?? undefined;
+  url.searchParams.delete("t3token");
+  url.searchParams.delete("t3client");
+  if (pathname.startsWith("/api/")) return callApi(req, res, url, client);
+
+  const agent = /^\/__t3\/agent\/(\w+)$/.exec(pathname)?.[1];
+  if (agent) {
+    try {
+      const input = await jsonOf(req);
+      return sendJson(res, await agentCalls[agent](client, { ...input, signal: closed(res) }));
+    } catch (error) {
+      if (error.name === "AbortError") return res.end();
+      return sendJson(res, { error: error.message }, 400);
+    }
+  }
+  switch (pathname) {
+    case "/__t3/session": { // open for as long as the T3 session runs
+      const leave = relay.connect(client, url.searchParams.get("name"));
+      sessions++;
+      clearTimeout(exit);
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.write("ready\n");
+      res.on("close", () => {
+        leave();
+        if (!--sessions) exit = setTimeout(() => process.exit(0), EXIT_AFTER);
+      });
+      return;
+    }
+    case "/__t3/boot": return sendJson(res, { ...lh.readThemeBoot(), storage });
+    case "/__t3/page": return renderPage(res, url.searchParams.get("path"));
+    case "/__t3/storage": {
+      const { key, value } = await jsonOf(req);
+      if (value === null) delete storage[key]; else storage[key] = String(value);
+      writeFileSync(storageFile, JSON.stringify(storage));
+      return sendJson(res, {});
+    }
+    case "/__t3/background": {
+      const { key, on } = await jsonOf(req);
+      relay.automate(client, key, on === true);
+      return sendJson(res, relay.status(client));
+    }
+    case "/__t3/file": {
+      const id = randomUUID();
+      tickets.set(id, { data: await bodyOf(req), name: url.searchParams.get("name") || "download", type: req.headers["content-type"] ?? "application/octet-stream" });
+      setTimeout(() => tickets.delete(id), 120_000).unref();
+      return sendJson(res, { url: origin + "/__t3/file/" + id });
+    }
+    case "/__t3/status": {
+      res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", ...cors });
+      let queued = false;
+      const send = () => { queued = false; res.write("data: " + JSON.stringify(relay.status(client)) + "\n\n"); };
+      const off = relay.subscribe(() => { if (!queued) { queued = true; setImmediate(send); } });
+      res.on("close", off);
+      return send();
+    }
+    default: return sendJson(res, { error: "Not found" }, 404);
+  }
+}
+
+writeFileSync(path.join(dataDir, "t3-host.json"), JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+ready();

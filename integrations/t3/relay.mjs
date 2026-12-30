@@ -1,0 +1,362 @@
+// Puts T3 agents in the place of a model API. The original LearnHarness code makes a model
+// request, the relay hands it to an agent through MCP, and the agent's reply goes back as the
+// model's response. LearnHarness still picks the tools, checks every call and grades answers.
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+
+const PAGE = 10000;
+const BETWEEN = 8000; // time an agent may take to call lesson_next again
+const MINUTE = 60_000;
+// Work that belongs to no lesson shares one choice per kind.
+const SHARED = { notes: "imported notes", plugins: "plugins" };
+
+const GUIDE = {
+  main: "You are the model inside the original LearnHarness app. The instructions below define your role for this lesson. " +
+    "Answer with lesson_reply: put what the learner should read in text and each tool call in calls. " +
+    "Only the tools listed below exist for this lesson. The learner reads your text in the lesson card, so don't repeat it in the T3 chat. " +
+    "Never answer a question for the learner. Don't use files, a shell or web tools of your own for the lesson.",
+  side: "You are a LearnHarness helper that answers one side question. Everything you may know about the lesson is below. " +
+    "Answer with lesson_reply. Don't look anything up and don't use other tools.",
+  worker: "You are a LearnHarness background worker. Everything below comes from the original worker. " +
+    "Call its tools through calls in lesson_reply. Send its final message in text. " +
+    "Don't use files, a shell or other tools of your own. Continue until a result says the job is complete.",
+};
+const RESEARCH = "If web_search reports a missing search key, use your own built-in web search for that query and web_fetch for the pages.";
+const COMPLETE = "The job is complete. End your task and reply DONE.";
+
+const stopped = () => Object.assign(new Error("Stopped."), { name: "AbortError" });
+const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("base64");
+const blocksOf = content => typeof content === "string" ? [{ type: "text", text: content }] : content ?? [];
+const fingerprint = ({ role, content, sections, toolsAdded, toolsRemoved, toolName, isError }) =>
+  hash([role, content, sections, toolsAdded, toolsRemoved, toolName, isError]);
+
+function toolsOf(messages) {
+  const tools = new Set();
+  for (const m of messages) {
+    for (const t of m.toolsAdded ?? []) tools.add(t.name);
+    for (const t of m.toolsRemoved ?? []) tools.delete(t.name);
+  }
+  return tools;
+}
+
+function describe(message, images) {
+  const text = blocksOf(message.content).map(b => {
+    if (b.type === "text") return b.text;
+    if (b.type === "toolCall") return "[called " + b.name + " with " + JSON.stringify(b.arguments) + "]";
+    if (b.type !== "image") return "";
+    images.push({ type: "image", data: b.data, mimeType: b.mimeType });
+    return "[image " + images.length + ", attached to this result]";
+  }).filter(Boolean).join("\n\n");
+  if (message.role === "assistant") return "YOU, EARLIER:\n" + text;
+  if (message.role === "toolResult") return "RESULT OF " + message.toolName + (message.isError ? " (error)" : "") + ":\n" + text;
+  if (message.role !== "system") return "INPUT:\n" + text;
+  const parts = [text];
+  for (const [name, section] of Object.entries(message.sections ?? {}))
+    parts.push(section === null ? "[The section " + name + " no longer applies.]" : section);
+  if (message.toolsRemoved?.length) parts.push("These tools are no longer available: " + message.toolsRemoved.map(t => t.name).join(", "));
+  if (message.toolsAdded?.length) parts.push("TOOLS. Call them through calls in lesson_reply, with an input that matches the schema.\n" +
+    message.toolsAdded.map(t => "\n" + t.name + ": " + t.description + "\nSchema: " + JSON.stringify(t.parameters)).join("\n"));
+  return "INSTRUCTIONS:\n" + parts.filter(Boolean).join("\n\n");
+}
+
+export class Relay {
+  #file; #titleOf; #silent; #idle;
+  #clients = new Map(); // one per T3 session: { id, name, state, since, idleSince }
+  #owners = new Map(); // lesson or source -> client
+  #last; // the client the learner used last
+  #runs = new Map(); // run id -> background run
+  #lanes = new Map(); // one conversation with one agent
+  #automation = {};
+  #listeners = new Set();
+  #timer;
+
+  /** file keeps the learner's choices about background work. */
+  constructor({ file, titleOf, silentMs = 10 * MINUTE, idleMs = 10 * MINUTE }) {
+    this.#file = file;
+    this.#titleOf = titleOf;
+    this.#silent = silentMs;
+    this.#idle = idleMs;
+    try { this.#automation = JSON.parse(readFileSync(file, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
+  }
+
+  // What LearnHarness calls.
+
+  stream = (model, context, options) => {
+    const faux = createFauxCore({});
+    faux.appendResponses([() => this.#ask(context.messages, options)]);
+    return faux.streamSimple(model, context, options);
+  };
+  runOpened(run) { this.#runs.set(run.runId, run); }
+  runClosed({ runId }) {
+    this.#runs.delete(runId);
+    this.#close(this.#lanes.get(runId));
+  }
+
+  #ask(messages, options) {
+    const run = this.#runs.get(options?.sessionId);
+    const lesson = !run && /^chat_/.test(options?.sessionId ?? "") ? options.sessionId : undefined;
+    const id = lesson ?? run?.runId ?? options?.sessionId ?? randomUUID();
+    let lane = this.#lanes.get(id);
+    if (!lane) this.#lanes.set(id, lane = { id, known: !!run, role: run?.role, 
+      key: lesson ?? (/^chat_/.test(run?.sourceId ?? "") ? run.sourceId : run?.sourceId ? "notes" : "plugins"),
+      kind: lesson ? "main" : run?.role === "sideQuestion" ? "side" : "worker",
+      // The learner asked for these, or the lesson can't continue without them, as with a history summary.
+      foreground: !!lesson || run?.role === "sideQuestion" || !!run && !run.sourceId, seen: [], touched: Date.now() });
+    return new Promise((resolve, reject) => {
+      if (options?.signal?.aborted) return reject(stopped());
+      const request = { id: randomUUID(), messages, taken: false };
+      const settle = finish => value => {
+        if (lane.request === request) lane.request = undefined;
+        options?.signal?.removeEventListener("abort", abort);
+        finish(value);
+        this.#changed();
+      };
+      const abort = () => request.reject(stopped());
+      request.resolve = settle(resolve);
+      request.reject = settle(reject);
+      options?.signal?.addEventListener("abort", abort, { once: true });
+      lane.request = request;
+      this.#changed();
+    });
+  }
+
+  // What the lesson card calls.
+
+  /** The learner used this session's card. */
+  own(client, key) {
+    this.#last = client;
+    if (key) this.#owners.set(key, client);
+  }
+  automate(client, key, on) {
+    if (on) this.#automation[key] = { on: true, provider: this.#clients.get(client)?.name };
+    else this.#off(key, "You turned background work off.", false);
+    this.#save();
+  }
+  status(client) {
+    const mine = [...this.#lanes.values()].filter(l => l.request && this.#clientOf(l) === client);
+    const { name, state = "away", since } = this.#clients.get(client) ?? {};
+    const held = {};
+    for (const lane of mine) if (!this.#allowed(lane)) held[lane.key] = (held[lane.key] ?? 0) + 1;
+    const ready = mine.filter(l => l.kind === "main" || this.#allowed(l));
+    return { agent: name, state, since, connected: this.#clients.has(client),
+      ready: ready.map(l => l.request.id), automation: this.#automation,
+      held: Object.entries(held).map(([key, count]) => ({ key, count, title: SHARED[key] ?? this.#titleOf(key) })) };
+  }
+  subscribe(listener) {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
+  // What T3 agents call.
+
+  connect(id, name) {
+    this.#clients.set(id, { id, name, state: "away", since: Date.now() });
+    this.#last ??= id;
+    this.#changed();
+    return () => {
+      this.#clients.delete(id);
+      for (const [key, owner] of this.#owners) if (owner === id) this.#owners.delete(key);
+      if (this.#last === id) this.#last = [...this.#clients.keys()].at(-1);
+      // A new session can pick up what this one left behind.
+      for (const lane of this.#lanes.values()) if (lane.client === id) Object.assign(lane, { client: undefined, issued: false, seen: [] });
+      this.#changed();
+    };
+  }
+
+  /** Wait for the next request. A worker passes its job. */
+  async next(client, { job, full, wait, signal }) {
+    if (job) {
+      const lane = this.#lane(client, job);
+      if (full) lane.seen = [];
+      return lane.request ? this.#deliver(client, lane) : this.#follow(client, lane, wait, signal);
+    }
+    const agent = this.#agent(client);
+    if (full) for (const lane of this.#lanes.values()) if (lane.kind === "main") lane.seen = [];
+    this.#state(agent, "listening");
+    let result;
+    try {
+      result = await this.#until(() => this.#pick(client), wait, signal);
+      if (result) return result;
+      agent.idleSince ??= Date.now();
+      if (Date.now() - agent.idleSince < this.#idle)
+        return result = { text: "The learner has not answered yet. Call lesson_next again now." };
+      return { text: "The learner is away. End your turn without a message. Their next answer will start a new turn." };
+    } finally {
+      if (result?.request || result?.workers) agent.idleSince = undefined;
+      const { idleSince } = agent;
+      this.#state(agent, !result ? "away" : idleSince ? "listening" : "working");
+      if (!result) agent.idleSince = undefined;
+      // An agent that was told to wait again but doesn't has ended its turn.
+      const { since } = agent;
+      if (result && idleSince) setTimeout(() => { if (agent.since === since && agent.state === "listening") this.#state(agent, "away"); }, BETWEEN).unref();
+    }
+  }
+
+  async reply(client, { request, text = "", calls = [], wait, signal }) {
+    const lane = [...this.#lanes.values()].find(l => l.request?.id === request);
+    if (!lane) return { text: "That request was stopped, so nothing was saved. The lesson agent calls lesson_next now. A helper ends its task." };
+    if (this.#clientOf(lane) !== client) throw new Error("This request belongs to another T3 session.");
+    if (!text.trim() && !calls.length) throw new Error("Send text, calls or both.");
+    const tools = toolsOf(lane.request.messages);
+    const unknown = calls.find(call => !tools.has(call.tool));
+    if (unknown) throw new Error("There is no tool named " + unknown.tool + ". Available: " + ([...tools].join(", ") || "none") + ".");
+    const message = fauxAssistantMessage([...(text.trim() ? [fauxText(text)] : []), ...calls.map(({ tool, input }) => fauxToolCall(tool, input))],
+      { stopReason: calls.length ? "toolUse" : "stop" });
+    lane.seen = lane.request.messages.map(fingerprint);
+    lane.own = hash(message.content);
+    lane.ended = !calls.length;
+    lane.touched = Date.now();
+    lane.request.resolve(message);
+    return lane.kind === "main" ? this.next(client, { wait, signal }) : this.#follow(client, lane, wait, signal);
+  }
+
+  read(client, request, offset) {
+    const lane = [...this.#lanes.values()].find(l => l.request?.id === request && this.#clientOf(l) === client);
+    if (!lane?.output) throw new Error("This request no longer needs an answer.");
+    lane.touched = Date.now();
+    return { request, text: this.#page(lane, offset) };
+  }
+
+  /** A worker could not finish. */
+  stop(client, job, reason, detail) {
+    const lane = this.#lane(client, job);
+    if (reason === "error" || lane.foreground) lane.request?.reject(new Error(detail));
+    else this.#off(lane.key, { quota: "Background work stopped at a usage limit. ", cancelled: "A background worker was cancelled. ",
+      provider: "The provider was not available for background work. " }[reason] + detail);
+    this.#save();
+    return { text: "Saved. Call lesson_next." };
+  }
+
+  #pick(client) {
+    const mine = [...this.#lanes.values()].filter(l => l.request && this.#clientOf(l) === client);
+    const jobs = mine.filter(l => l.kind !== "main" && !l.issued && this.#allowed(l));
+    if (jobs.length) {
+      for (const lane of jobs) Object.assign(lane, { issued: true, client, touched: Date.now() });
+      return { workers: jobs.map(({ id, role, kind }) => ({ job: id, kind: kind === "side" ? "side question" : role ?? "plugin",
+        prompt: "You are a LearnHarness helper. Call the LearnHarness MCP tool lesson_next with job " + id +
+          ". Follow what it returns and answer with lesson_reply until a result says the job is complete. Then reply DONE. " +
+          "If a call says to end the task, reply with that message." })) };
+    }
+    const main = mine.find(l => l.kind === "main");
+    return main && this.#deliver(client, main);
+  }
+
+  /** Wait for what the original loop says after a helper's reply. */
+  async #follow(client, lane, wait, signal) {
+    const done = () => lane.closed ? { done: true, text: COMPLETE } : lane.request && this.#deliver(client, lane);
+    // Runs LearnHarness doesn't announce, such as plugin requests, end with a reply that calls no tool.
+    const brief = !lane.known && lane.ended;
+    const result = await this.#until(done, brief ? Math.min(wait, 3000) : wait, signal);
+    if (result) return result;
+    if (!brief) return { text: "The tool is still running. Call lesson_next with job " + lane.id + " now." };
+    this.#close(lane);
+    return { done: true, text: COMPLETE };
+  }
+
+  #deliver(client, lane) {
+    if (lane.client !== client) Object.assign(lane, { client, seen: [] });
+    const { request } = lane;
+    const prints = request.messages.map(fingerprint);
+    let common = 0;
+    while (common < lane.seen.length && lane.seen[common] === prints[common]) common++;
+    const fresh = request.messages.slice(common);
+    if (common && fresh[0]?.role === "assistant" && hash(fresh[0].content) === lane.own) fresh.shift();
+    const images = [];
+    lane.output = [
+      ...(common ? [] : [GUIDE[lane.kind], ...(lane.role === "researcher" ? [RESEARCH] : [])]),
+      ...(common && common < lane.seen.length ? ["LearnHarness replaced part of the earlier history. What follows takes its place."] : []),
+      ...fresh.map(m => describe(m, images)),
+    ].join("\n\n");
+    request.taken = true;
+    lane.touched = Date.now();
+    this.#changed();
+    return { request: request.id, kind: lane.kind, text: this.#page(lane, 0), images };
+  }
+  #page(lane, offset) {
+    const end = offset + PAGE;
+    return lane.output.slice(offset, end) + (end < lane.output.length
+      ? "\n\n[Incomplete. Call lesson_read with offset " + end + " before you reply.]" : "");
+  }
+
+  #lane(client, job) {
+    const lane = this.#lanes.get(job);
+    if (!lane || lane.kind === "main") throw new Error("This job is finished or was stopped. End your task now.");
+    if (this.#clientOf(lane) !== client) throw new Error("This job belongs to another T3 session. End your task now.");
+    if (!this.#allowed(lane)) throw new Error("The learner turned background work off. End your task now.");
+    Object.assign(lane, { issued: true, touched: Date.now() });
+    return lane;
+  }
+  #agent(client) {
+    const agent = this.#clients.get(client);
+    if (!agent) throw new Error("This T3 session is not connected. Call lesson_open.");
+    return agent;
+  }
+  #clientOf(lane) {
+    const owner = this.#owners.get(lane.key);
+    return (lane.kind === "main" ? owner ?? lane.client : lane.client ?? owner) ?? this.#last;
+  }
+  #allowed(lane) {
+    if (lane.foreground) return true;
+    const choice = this.#automation[lane.key];
+    if (!choice?.on) return false;
+    const name = this.#clients.get(this.#clientOf(lane))?.name;
+    if (!name || name === choice.provider) return true;
+    this.#off(lane.key, "Another provider opened this lesson. Turn background work on again to use it.");
+    this.#save();
+    return false;
+  }
+  #off(key, reason, keep = true) {
+    this.#automation[key] = { on: false, ...(keep ? { reason } : {}) };
+    // Only stop work that already started. The rest waits for the learner to allow it.
+    for (const lane of this.#lanes.values()) if (lane.key === key && !lane.foreground && lane.issued) lane.request?.reject(new Error(reason));
+  }
+  #close(lane) {
+    if (!lane) return;
+    lane.closed = true;
+    this.#lanes.delete(lane.id);
+    lane.request?.reject(stopped());
+    this.#changed();
+  }
+  #sweep() {
+    for (const lane of this.#lanes.values()) {
+      if (!lane.issued || Date.now() - lane.touched < this.#silent) continue;
+      if (!lane.request) { if (!lane.known) this.#close(lane); continue; }
+      const reason = "A helper stopped responding.";
+      if (lane.foreground) lane.request.reject(new Error(reason));
+      else { this.#off(lane.key, reason + " Turn background work on to try again."); this.#save(); }
+    }
+  }
+  #state(agent, state) {
+    Object.assign(agent, { state, since: performance.timeOrigin + performance.now() });
+    this.#changed();
+  }
+  #save() {
+    writeFileSync(this.#file + ".tmp", JSON.stringify(this.#automation));
+    renameSync(this.#file + ".tmp", this.#file);
+    this.#changed();
+  }
+  #changed() { for (const listener of [...this.#listeners]) listener(); }
+  #until(check, ms, signal) {
+    const first = check();
+    if (first) return first;
+    return new Promise((resolve, reject) => {
+      const end = (finish, value) => { off(); clearTimeout(timer); signal?.removeEventListener("abort", abort); finish(value); };
+      const abort = () => end(reject, stopped());
+      let checking = false; // check can cause a change of its own
+      const off = this.subscribe(() => {
+        if (checking) return;
+        checking = true;
+        try {
+          const value = check();
+          if (value) end(resolve, value);
+        } catch (error) { end(reject, error); }
+        checking = false;
+      });
+      const timer = setTimeout(() => end(resolve), ms);
+      if (signal?.aborted) abort();
+      signal?.addEventListener("abort", abort, { once: true });
+    });
+  }
+}

@@ -59,6 +59,7 @@ import type { EffectiveModelSpec, EffectiveSlot } from "../core/settings-resolut
 import { AUTH_PROVIDER_KEYS, CUSTOM_PROVIDER } from "../core/auth-keys.ts";
 import { claudeCodeAvailable } from "./claude-code-config.ts";
 import { CLAUDE_CODE_PROVIDER } from "../agent/claude-code/constants.ts";
+import { T3_PROVIDER, t3Host } from "../agent/t3.ts";
 import { antigravityAvailable, antigravityCatalogError, antigravityDiscoveryNeeded, refreshAntigravityCatalog } from "./antigravity-config.ts";
 import { antigravityModel, antigravityModels } from "../agent/antigravity/catalog.ts";
 import { ANTIGRAVITY_PROVIDER } from "../agent/antigravity/constants.ts";
@@ -181,6 +182,7 @@ export function catalogProviders(): CatalogProvider[] {
 		...(customProviderUsable(effectiveSettings().customProvider)
 			? [{ id: CUSTOM_PROVIDER.id, envVar: CUSTOM_PROVIDER.envVar, keyPresent: customProviderAvailable() }]
 			: []),
+		...(t3Host() ? [{ id: T3_PROVIDER, envVar: "", keyPresent: true }] : []),
 	]).sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -200,7 +202,7 @@ export function toModelDto(model: Model<Api>): ModelDto {
 		reasoning: model.reasoning,
 		input: [...model.input],
 		supportedLevels: getSupportedThinkingLevels(model),
-		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id ? null : {
+		cost: model.provider === CLAUDE_CODE_PROVIDER || model.provider === ANTIGRAVITY_PROVIDER || model.provider === CUSTOM_PROVIDER.id || model.provider === T3_PROVIDER ? null : {
 			input: model.cost.input,
 			output: model.cost.output,
 			cacheRead: model.cost.cacheRead,

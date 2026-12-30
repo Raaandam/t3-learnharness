@@ -9,6 +9,7 @@ import path from "node:path";
 import { PATHS, type ModelRole } from "../../config.ts";
 import type { Api, AssistantMessage, Model, SimpleStreamOptions, StreamFunction, ToolResultMessage } from "@earendil-works/pi-ai";
 import { savedWorkAvailable } from "./saved-work-consumption.ts";
+import { t3Host } from "./t3.ts";
 
 type CaptureModel = Pick<Model<Api>, "provider" | "id" | "api">;
 interface Timing {
@@ -69,6 +70,19 @@ function describeError(value: unknown, depth = 0): unknown {
 }
 
 export function createBackgroundCapture(input: { role: ModelRole; runId: string; sourceId?: string }) {
+	const capture = createFileCapture(input);
+	const host = t3Host();
+	if (!host) return capture;
+	// T3 has to know which run a request belongs to and when that run ends.
+	host.runOpened(input);
+	const silent: NonNullable<typeof capture> = { begin() {}, payload() {}, headers() {}, reply() {}, toolResult() {}, finish() {} };
+	return { ...(capture ?? silent), finish(error?: unknown) {
+		capture?.finish(error);
+		host.runClosed(input);
+	} };
+}
+
+function createFileCapture(input: { role: ModelRole; runId: string; sourceId?: string }) {
 	if (!backgroundCaptureEnabled(input.role)) return undefined;
 	const safe = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, "_");
 	const file = path.join(/* turbopackIgnore: true */ backgroundCaptureDir.current, `${safe(input.role)}-${safe(input.runId)}.json`);

@@ -30,6 +30,7 @@ import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { rejectAntigravityStream } from "./antigravity/provider.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
+import { createT3Provider, t3Host } from "./t3.ts";
 
 /** App identity is immutable and shared by Models and every native Agent.
  * Agent's default Pi attribution otherwise overrides the Models identity. */
@@ -132,6 +133,8 @@ export function piModels() {
 				: provider.id === "anthropic" ? withAnthropicWorkspaceHeader(provider) : provider));
 		}
 		collection.setProvider(createClaudeCodeProvider(streamClaudeCode));
+		const t3 = t3Host();
+		if (t3) collection.setProvider(createT3Provider(t3));
 	}
 	providerSource?.sync(collection);
 	return collection;

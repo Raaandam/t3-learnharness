@@ -1,0 +1,64 @@
+// The original LearnHarness screens for the T3 lesson card.
+import { createElement, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { AppShell, SidebarProvider } from "@/components/sidebar";
+import { ActivityProvider } from "@/components/activity-dock";
+import { ServerEventsProvider } from "@/components/server-events";
+import { AppearanceProvider } from "@/components/settings/appearance";
+import { PluginsProvider } from "@/components/plugins";
+import { Button } from "@/components/ui/button";
+import * as screens from "lh:screens"; // every component the original pages show
+import { router, usePlace } from "./next.jsx";
+
+const { boot, tell, post } = window.__t3;
+
+function draw(node) {
+  if (Array.isArray(node)) return node.map(draw);
+  if (!node?.type) return node;
+  const { children, ...props } = node.props;
+  return createElement(screens[node.type], { key: node.key, ...props }, ...[children].flat().map(draw));
+}
+
+function Page() {
+  const { href, visit } = usePlace();
+  const [page, setPage] = useState();
+  useEffect(() => {
+    let live = true;
+    fetch("/__t3/page?path=" + encodeURIComponent(href)).then(res => res.json()).then(next => {
+      if (!live) return;
+      if (next.redirect) router.replace(next.redirect);
+      else setPage({ ...next, href, visit });
+    }).catch(() => live && setPage({ failed: true }));
+    return () => { live = false; };
+  }, [href, visit]);
+  if (!page) return null;
+  if (page.failed) return <p className="p-6">This page did not load. <Button variant="outline" size="sm" onClick={router.refresh}>Try again</Button></p>;
+  return page.notFound ? <p className="p-6">This page does not exist.</p> : draw(page.page);
+}
+
+/** Keeps the card's bar informed. The bar is outside this page, so the original layout stays as it is. */
+function CardBar() {
+  const { href } = usePlace();
+  const [status, setStatus] = useState();
+  useEffect(() => {
+    const events = new EventSource("/__t3/status");
+    let failures = 0;
+    events.onmessage = ({ data }) => { failures = 0; setStatus(JSON.parse(data)); };
+    events.onerror = () => { if (++failures > 2) { events.close(); tell({ learnharness: "lost" }); } };
+    const choose = ({ source, data }) => {
+      if (source === parent && data?.learnharness === "background") void post("/__t3/background", { key: data.key, on: data.on });
+    };
+    addEventListener("message", choose);
+    return () => { events.close(); removeEventListener("message", choose); };
+  }, []);
+  useEffect(() => { if (status) tell({ learnharness: "status", status, lesson: /^\/chat\/(chat_\w+)/.exec(href)?.[1] }); }, [status, href]);
+  return null;
+}
+
+createRoot(document.querySelector("#root")).render(
+  <ServerEventsProvider><PluginsProvider>
+    <AppearanceProvider initialAppearance={boot.appearance} initialTheme={boot.theme}><SidebarProvider><ActivityProvider>
+      <CardBar />
+      <AppShell><Page /></AppShell>
+    </ActivityProvider></SidebarProvider></AppearanceProvider>
+  </PluginsProvider></ServerEventsProvider>);

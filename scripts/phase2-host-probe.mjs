@@ -44,9 +44,11 @@ assert.match(source("apps/web/src/components/chat/McpAppFrame.tsx"), /sandbox="a
 console.log("Source checks passed. App capture present on Codex and Claude, absent on agy.");
 
 if (process.argv.includes("--lesson")) {
-  const { checkLesson, checkArtifacts } = await import("../integrations/t3/check.mjs");
+  const checks = await import("../integrations/t3/check.mjs");
   const shot = process.argv.find(a => a.startsWith("--screenshot="))?.slice(13);
-  await Promise.all([checkLesson(t3, chrome), checkArtifacts(t3, chrome, shot)]);
+  const only = process.argv.find(a => a.startsWith("--only="))?.slice(7).split(",");
+  await Promise.all(Object.entries(checks).filter(([name]) => /^check[A-Z]/.test(name) && (!only || only.includes(name)))
+    .map(([, check]) => check(t3, chrome, shot)));
 }
 
 const uri = "ui://fixture/question";

@@ -1,217 +1,481 @@
+// Offline checks with T3's own card host, its sandbox and scripted agents. No model runs.
+// Run them with scripts/phase2-host-probe.mjs --lesson.
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import net from "node:net";
+import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import puppeteer from "puppeteer-core";
 
-const profile = randomUUID();
-async function connect() {
-  const client = new Client({ name: "learnharness-test", version: "1" });
-  await client.connect(new StdioClientTransport({
-    command: process.execPath, args: [fileURLToPath(new URL("server.mjs", import.meta.url)), "--test", profile],
-  }));
-  return client;
+export const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+export async function until(check, what, ms = 15_000) {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; await delay(50)) {
+    const value = await check();
+    if (value) return value;
+  }
+  assert.fail("Timed out: " + what);
 }
-const question = { question: "If a square's side doubles, what happens to its area?",
-  options: [{ value: "two", label: "It doubles" }, { value: "four", label: "It quadruples" }],
-  correctAnswer: "four", explanation: "Two rows of two." };
-const probe = { tool: "probe", input: question };
-const probeDone = { tool: "probe_done", input: { assessment: { strands: [{ strand: "Area", assessment: "Counts unit squares" }] } } };
-const plan = { tool: "plan_init", input: { mermaid: "graph TD\nlength[Length] --> area[Area]" } };
-const quiz = { tool: "quiz", input: { ...question, type: "check", nodeId: "area" } };
-export async function checkLesson(t3, chrome) {
-  let client = await connect();
-  const send = (name, args) => client.callTool({ name, arguments: args });
-  const call = async (name, args) => {
-    const result = await send(name, args);
-    assert(!result.isError, name + " " + result.content[0].text.slice(0, 400));
-    return result.structuredContent ?? JSON.parse(result.content[0].text);
-  };
-  let lesson;
-  const refresh = () => call("lesson_view", { lesson });
-  const turn = async (calls, text) => call("lesson_turn", { lesson, expected: (await refresh()).revision, calls, text });
-  const request = (v, input) => ({ lesson, expected: v.revision, ticket: v.ticket, key: randomUUID(), input });
-  const answer = async input => call("lesson_respond", request(await refresh(), input));
-  const rejected = async (name, args) => assert.equal((await send(name, args)).isError, true, name);
-  try {
-    ({ lesson } = await call("lesson_open", { topic: "Area" }));
-    let v = await refresh();
-    assert.equal(v.phase, "probe");
-    assert((await call("lesson_context", { lesson })).nextOffset > 0);
-    await rejected("lesson_turn", { lesson, expected: 1, calls: [probeDone] });
-    await turn([probe], "Count the tiles.");
-    v = await refresh();
-    assert(!JSON.stringify(v).includes("Two rows of two."));
-    assert(!JSON.stringify(v).includes("correctIndices"));
-    const choice = { kind: "answer", call: v.pending.preparedQuestion.id, confidence: 70, values: ["four"] };
-    await rejected("lesson_respond", request(v, { ...choice, correct: true }));
-    await rejected("lesson_respond", request(v, { ...choice, values: ["unknown"] }));
-    await rejected("lesson_respond", request(v, { ...choice, call: "wrong" }));
-    await rejected("lesson_turn", { lesson, expected: v.revision, calls: [probeDone] });
-    if (chrome) await exerciseFrame(t3, chrome, client, lesson);
-    else await answer(choice);
-    v = await refresh();
-    assert.equal(v.feedback.correct, true);
-    assert.equal(v.feedback.confidence, 70);
-    await turn([probeDone]);
-    assert.equal((await refresh()).phase, "plan");
-    await rejected("lesson_turn", { lesson, expected: (await refresh()).revision, calls: [quiz] });
-    await turn([plan]);
-    await turn([quiz, quiz], "Think about both dimensions.");
-    const first = await refresh();
-    assert.equal(first.phase, "teach");
-    assert(first.pending.reveal);
-    const req = request(first, { ...choice, call: first.pending.preparedQuestion.id, values: ["two"] });
-    const [a, b] = await Promise.all([call("lesson_respond", req), call("lesson_respond", req)]);
-    assert(a.repeated || b.repeated);
-    assert.equal(a.revision, b.revision);
-    assert.equal(a.feedback.correct, false);
-    assert.notEqual(a.pending.preparedQuestion.id, req.input.call);
-    await rejected("lesson_respond", { ...req, key: randomUUID() });
-    await answer({ kind: "answer", call: a.pending.preparedQuestion.id, dontKnow: true, values: [] });
-    await turn([{ tool: "explain", input: { nodeId: "area", type: "predict", question: "Why?", correctAnswer: "Two dimensions." } }], "Try a grid.");
-    v = await refresh();
-    await answer({ kind: "side", anchor: v.anchor, text: "How wide?" });
-    const side = (await call("lesson_context", { lesson, stateOnly: true })).side;
-    await call("lesson_turn", { lesson, expected: (await refresh()).revision, side: side.id, text: "Two tiles." });
-    assert.equal((await refresh()).pending.preparedQuestion.id, v.pending.preparedQuestion.id);
-    await answer({ kind: "answer", call: v.pending.preparedQuestion.id, text: "Rows and columns." });
-    await turn([quiz], "Check the repaired reasoning.");
-    const before = await refresh();
-    const original = client;
-    client = await connect();
-    try {
-      await rejected("lesson_view", { lesson });
-      await call("lesson_open", { lesson });
-      assert((await original.callTool({ name: "lesson_view", arguments: { lesson } })).isError);
-    } finally { await original.close(); }
-    v = await refresh();
-    assert.deepEqual(v.pending, before.pending);
-    assert.deepEqual(v.tree, before.tree);
-    assert.notEqual(v.ticket, before.ticket);
-    await answer({ ...choice, call: v.pending.preparedQuestion.id });
-    assert.equal((await refresh()).feedback.correct, true);
-    assert(!(await send("lesson_close", { lesson })).isError);
-    await rejected("lesson_view", { lesson });
-    console.log("Probe, plan, check, retry, side question, repair, resume and revoke passed.");
-    ({ lesson } = await call("lesson_open", { topic: "Area drills", mode: "practice" }));
-    const exercise = { tool: "problem", input: { mode: "recall", statement: "2 by 3?", modelSolution: "Six tiles." } };
-    await turn([exercise]);
-    const active = await refresh();
-    assert(!JSON.stringify(active).includes("Six tiles."));
-    await answer({ kind: "thinking", call: active.problem.id, text: "Six" });
-    await turn([{ tool: "conclude", input: { outcome: "solved", verdict: "Correct", rung: null, missClass: null, retest: false } }]);
-    assert.equal((await refresh()).conclusion.solution, "Six tiles.");
-    await answer({ kind: "next" });
-    await turn([exercise]);
-    assert.equal((await call("lesson_list", {})).length, 2);
-    console.log("Practice, commitment, next problem and separate lesson records passed.");
-  } finally { await client.close(); }
-}
+const freePort = () => new Promise(resolve => {
+  const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => resolve(port)); });
+});
 
-/** Mount the built card in T3's own host code and sandbox policy. */
-async function mountCard(t3, chrome, client, lesson, declined = () => false) {
-  const browser = await puppeteer.launch({ executablePath: chrome, headless: true });
-  const page = await browser.newPage();
-  page.setDefaultTimeout(7000);
-  const errors = [], sent = [];
-  page.on("pageerror", e => { errors.push(e.message); console.error(e.message.slice(0, 200)); });
-  await page.setRequestInterception(true);
-  page.on("request", req => req.abort());
-  const show = (await client.listTools()).tools.find(t => t.name === "lesson_show");
-  const uri = t3.mcpAppToolResourceUri(show._meta);
-  const launch = await client.callTool({ name: show.name, arguments: { lesson } });
-  const html = (await client.readResource({ uri })).contents[0].text;
-  assert(Buffer.byteLength(html) < t3.MCP_APP_MAX_HTML_BYTES);
-  const host = t3.makeMcpAppHost({
-    app: { attachmentId: "test", server: "learnharness", tool: show.name, resourceUri: uri },
-    hostVersion: "offline", hostContext: () => ({ theme: "light", displayMode: "inline" }),
-    post: m => page.evaluate(data => document.querySelector("iframe").contentWindow.postMessage(data, "*"), m),
-    callTool: async params => {
-      if (declined(params.name)) throw new Error("Declined");
-      return client.callTool(params);
-    },
-    sendMessage: async text => { sent.push(text); }, onSizeChanged() {},
-  });
-  host.setToolCall({ arguments: { lesson }, result: launch });
-  await page.exposeFunction("relay", msg => host.receive(msg));
-  await page.evaluate(doc => {
-    const frame = document.createElement("iframe");
-    frame.sandbox = "allow-scripts allow-forms";
-    frame.width = 680;
-    frame.height = 1100;
-    window.addEventListener("message", e => {
-      if (e.source === frame.contentWindow && e.data?.jsonrpc === "2.0") window.relay(e.data);
-    });
-    frame.srcdoc = doc;
-    document.body.append(frame);
-  }, t3.injectMcpAppCsp(html));
-  const frame = await (await page.$("iframe")).contentFrame();
-  const waitForText = text => frame.waitForFunction(t => document.body.innerText.includes(t), {}, text)
-    .catch(async err => { console.error(await frame.evaluate(() => document.body.innerText.slice(-900))); throw err; });
-  return { browser, page, frame, host, sent, errors, waitForText };
+/** One T3 session with a scripted agent. */
+class Session {
+  #jobs = [];
+  #turn;
+  static async start(profile, name) {
+    const session = new Session();
+    session.mcp = new Client({ name, version: "1" });
+    session.profile = profile;
+    await session.mcp.connect(new StdioClientTransport({ command: process.execPath, stderr: "inherit",
+      args: [fileURLToPath(new URL("server.mjs", import.meta.url))],
+      // A key on this PC must never reach LearnHarness.
+      env: { ...process.env, GEMINI_API_KEY: "must-stay-unused", LH_T3_DATA_DIR: profile.dir, LH_T3_PORT: String(profile.port), LH_T3_WAIT_MS: "4000" } }));
+    return session;
+  }
+  send(name, args = {}) { return this.mcp.callTool({ name, arguments: args }); }
+  async call(name, args) {
+    const result = await this.send(name, args);
+    const [first, ...images] = result.content;
+    assert(!result.isError, name + ": " + first.text);
+    const [head, ...rest] = first.text.split("\n\n");
+    const state = head.startsWith("{") ? JSON.parse(head) : {};
+    let text = head.startsWith("{") ? rest.join("\n\n") : first.text;
+    for (let page; state.request && (page = /\n\n\[Incomplete\. Call lesson_read with offset (\d+) before you reply\.\]$/.exec(text));) {
+      const next = await this.send("lesson_read", { request: state.request, offset: Number(page[1]) });
+      text = text.slice(0, page.index) + next.content[0].text.split("\n\n").slice(1).join("\n\n");
+    }
+    this.#jobs.push(...state.workers ?? []);
+    const turn = { ...state, text, images, raw: result };
+    if (state.kind === "main") this.#turn = turn;
+    return turn;
+  }
+  /** The next request for the lesson agent. Helper jobs that arrive meanwhile are kept. */
+  async main() {
+    for (let i = 0; !this.#turn; i++) {
+      assert(i < 6, "No request reached the lesson agent.");
+      await this.call("lesson_next");
+    }
+    const turn = this.#turn;
+    this.#turn = undefined;
+    return turn;
+  }
+  async job(kind) {
+    for (let i = 0; ; i++) {
+      const index = this.#jobs.findIndex(j => j.kind === kind);
+      if (index >= 0) return this.#jobs.splice(index, 1)[0].job;
+      assert(i < 6, "No " + kind + " job arrived.");
+      await this.call("lesson_next");
+    }
+  }
+  /** Reply as the lesson agent and return its next request. */
+  async say(turn, calls, text) { await this.reply(turn.request, calls, text); return this.main(); }
+  /** Wait for work, past any "nothing yet". */
+  async next(args, name = "lesson_next") {
+    const { job, ...input } = args ?? {};
+    let result = await this.call(name, name === "lesson_reply" ? input : args);
+    for (let i = 0; i < 6 && /has not answered yet|still running/.test(result.text) && !result.request; i++) result = await this.call("lesson_next", job ? { job } : {});
+    return result;
+  }
+  reply(request, calls, text) { return this.call("lesson_reply", { request, ...(text ? { text } : {}), ...(calls ? { calls } : {}) }); }
+  async api(route, { method = "GET", body, headers } = {}) {
+    this.card ??= (await this.send("lesson_card"))._meta.learnharness;
+    const res = await fetch(this.card.url.slice(0, -1) + route, { method, body: body && JSON.stringify(body),
+      headers: { "x-lh-t3": this.card.token, "x-lh-client": this.card.client, ...(body ? { "content-type": "application/json" } : {}), ...headers } });
+    const text = await res.text();
+    assert(res.ok, route + " " + res.status + " " + text.slice(0, 300));
+    return res.headers.get("content-type")?.startsWith("application/json") ? JSON.parse(text) : text;
+  }
+  close() { return this.mcp.close(); }
 }
-
-/** The opt-in control, a figure and an interactive demo inside the card. */
-export async function checkArtifacts(t3, chrome, screenshot) {
-  const { openProfile, makeArtifacts } = await import("./check-workers.mjs");
-  const p = await openProfile();
-  let card;
+export async function withProfile(run) {
+  const profile = { dir: fileURLToPath(new URL("./dist/test-" + randomUUID() + "/", import.meta.url)), port: await freePort() };
+  const sessions = [];
   try {
-    await p.teach();
-    card = await mountCard(t3, chrome, p.teacher.client, p.lesson);
-    await card.frame.waitForSelector("summary::-p-text(Background work)");
-    await card.frame.click("summary::-p-text(Background work)");
-    await card.frame.click("button::-p-text(Turn on for this lesson)");
-    await card.waitForText("Turn off");
-    assert.deepEqual(card.errors, []);
-    await card.browser.close();
-    assert.equal((await p.view()).automation.active, true);
-    await makeArtifacts(p);
-    card = await mountCard(t3, chrome, p.teacher.client, p.lesson);
-    await card.frame.waitForSelector('img[alt="Figure"]');
-    assert(await card.frame.$eval('img[alt="Figure"]', async img => { await img.decode(); return img.naturalWidth > 0; }));
-    const demo = await (await card.frame.waitForSelector("iframe")).contentFrame();
-    await demo.waitForFunction(() => document.querySelector("#out")?.textContent === "Area 2500");
-    await demo.$eval("#side", el => { el.value = 3; el.dispatchEvent(new Event("input")); });
-    await demo.waitForFunction(() => document.querySelector("#out").textContent === "Area 9");
-    if (screenshot) await card.page.screenshot({ path: screenshot, fullPage: true });
-    assert.deepEqual(card.errors, []);
-    console.log("Opt-in control, figure and working demo passed inside the T3 host and sandbox.");
+    return await run(async name => { const s = await Session.start(profile, name); sessions.push(s); return s; }, profile);
+  } catch (error) {
+    console.error(await readFile(path.join(profile.dir, "t3-host.log"), "utf8").then(log => log.slice(-3000), () => "No host log"));
+    throw error;
   } finally {
-    await card?.browser.close();
-    await p.close();
+    await Promise.all(sessions.map(s => s.close()));
+    const { pid } = await readFile(path.join(profile.dir, "t3-host.json"), "utf8").then(JSON.parse, () => ({}));
+    if (pid) process.kill(pid);
+    await rm(profile.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 
-async function exerciseFrame(t3, chrome, client, lesson) {
-  let allowed = false;
-  const { browser, page, frame, host, sent, errors, waitForText } =
-    await mountCard(t3, chrome, client, lesson, name => !allowed && name === "lesson_respond");
-  try {
-    await frame.waitForSelector("button[data-kbdrow]");
-    await frame.click("button[data-kbdrow]::-p-text(quadruples)");
-    await frame.evaluate(() => {
-      const el = document.querySelector('input[type="range"]');
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, "70");
-      el.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await frame.focus('[data-testid="thinking-field"] :is(textarea,[contenteditable="true"])');
-    await page.keyboard.type("Two rows");
-    await frame.click('[data-testid="thinking-field"] button[type="submit"]');
-    await waitForText("Declined");
-    allowed = true;
-    await frame.click('[data-testid="thinking-field"] button[type="submit"]');
-    await waitForText("Correct");
-    assert.equal(sent.length, 0);
-    await frame.click("button::-p-text(Continue in T3)");
-    await frame.waitForFunction(() => document.body.innerText.includes("Sent to T3"));
-    assert.equal(sent.length, 1);
-    assert(sent[0].includes(lesson));
-    assert(!sent[0].includes("Two rows"));
-    await host.teardown();
-    assert.deepEqual(errors, []);
-    console.log("T3 host, sandbox, original controls, denied save, retry and one approved continuation passed.");
-  } finally { await browser.close(); }
+/** Show the card the way T3 does: its host code, its content policy and its sandbox. */
+export async function openCard(t3, browser, session, launch) {
+  const { tools } = await session.mcp.listTools();
+  const uri = t3.mcpAppToolResourceUri(tools.find(t => t.name === "lesson_open")._meta);
+  const [resource] = (await session.mcp.readResource({ uri })).contents;
+  const csp = t3.readMcpAppCsp(resource._meta.ui.csp);
+  assert.deepEqual(csp, { frameDomains: ["http://127.0.0.1:" + session.profile.port] });
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1280, height: 900 });
+  const events = { messages: [], links: [], files: [], errors: [], modes: [] };
+  page.on("pageerror", error => events.errors.push(error.message));
+  let mode = "inline";
+  const host = t3.makeMcpAppHost({
+    app: { attachmentId: "check", server: "learnharness", tool: "lesson_open", resourceUri: uri, csp },
+    hostVersion: "offline",
+    post: message => void page.evaluate(m => document.querySelector("iframe").contentWindow.postMessage(m, "*"), message).catch(() => {}),
+    hostContext: () => ({ theme: "light", displayMode: mode, availableDisplayModes: ["inline", "fullscreen"] }),
+    readResource: params => session.mcp.readResource(params),
+    callTool: params => {
+      const tool = tools.find(t => t.name === params.name);
+      assert(t3.mcpAppToolCallableByApp(tool._meta) && tool.annotations.readOnlyHint, params.name + " would need a confirmation");
+      return session.mcp.callTool(params);
+    },
+    onSizeChanged() {}, openLink: async url => { events.links.push(url); }, sendMessage: async text => { events.messages.push(text); },
+    downloadFile: async files => { events.files.push(...files); }, requestDisplayMode: async next => { events.modes.push(next); return mode = next; },
+  });
+  host.setToolCall({ arguments: {}, result: launch.raw });
+  await page.exposeFunction("relay", message => host.receive(message));
+  await page.evaluate(doc => {
+    document.body.style.margin = 0;
+    const frame = document.createElement("iframe");
+    frame.sandbox = "allow-scripts allow-forms";
+    frame.style = "border:0;width:1280px;height:900px";
+    addEventListener("message", event => { if (event.source === frame.contentWindow) window.relay(event.data); });
+    frame.srcdoc = doc;
+    document.body.append(frame);
+  }, t3.injectMcpAppCsp(resource.text, csp));
+  const frame = await until(() => page.frames().find(f => f.url().startsWith("http://127.0.0.1:")), "the app frame");
+  assert.equal(await frame.evaluate(() => self.origin), "null");
+  const has = (text, ms) => until(() => frame.evaluate(t => document.body.innerText.toLowerCase().includes(t.toLowerCase()), text).catch(() => false), "“" + text + "” in the card", ms)
+    .catch(async error => { throw new Error(error.message + ". It shows: " + await frame.evaluate(() => document.body.innerText.slice(0, 1200))); });
+  const press = (text, scope = "button, a, [role=menuitem], [role=tab]") => until(() => frame.evaluate((t, s) => {
+    const found = [...document.querySelectorAll(s)].find(e => (e.innerText?.trim() || e.ariaLabel || "").toLowerCase().includes(t.toLowerCase()) && !e.disabled && e.offsetParent);
+    found?.click();
+    return !!found;
+  }, text, scope), "a control named " + text);
+  return { page, frame, events, has, press };
+}
+
+const question = { question: "A square's side doubles. What happens to its area?", options: [{ label: "It doubles", value: "a" }, { label: "It becomes 4 times as big", value: "b" }],
+  correctAnswer: "b", explanation: "Two rows of two tiles." };
+
+/** The ID of the last call to a tool, from the saved lesson. */
+async function lastCall(session, chatId, name) {
+  const { messages } = await session.api("/api/chats/" + chatId);
+  return messages.flatMap(m => m.parts ?? m.content ?? []).findLast(p => p.type === "tool-" + name || p.type === "toolCall" && p.name === name);
+}
+/** Send what the original composer sends. The reply streams until the turn ends. */
+const say = (session, chatId, input) => session.api("/api/chat", { method: "POST", body: { chatId, input } }).catch(() => {});
+
+export async function checkLesson(t3, chrome, shot) {
+  await withProfile(async (start, profile) => {
+    const browser = await puppeteer.launch({ headless: true, executablePath: chrome });
+    try {
+      const agent = await start("claude-code");
+      const launch = await agent.call("lesson_open", { topic: "Teach me how area scales" });
+      const card = await openCard(t3, browser, agent, launch);
+      assert(!JSON.stringify(await agent.send("lesson_open", {})).includes((await agent.send("lesson_card"))._meta.learnharness.token));
+
+      // The original prober prompt and tools reach the agent. A bad question comes back as an error.
+      let turn = await agent.next();
+      assert.equal(turn.kind, "main");
+      assert.match(turn.text, /TOOLS\./);
+      assert.match(turn.text, /Teach me how area scales/);
+      assert.match(turn.text, /\nprobe: /);
+      assert.doesNotMatch(turn.text, /\nquiz: /);
+      const wrong = await agent.send("lesson_reply", { request: turn.request, calls: [{ tool: "quiz", input: {} }] });
+      assert(wrong.isError && /no tool named quiz/.test(wrong.content[0].text));
+      turn = await agent.reply(turn.request, [{ tool: "probe", input: { ...question, options: [question.options[0], question.options[0]] } }]);
+      assert.match(turn.text, /RESULT OF probe \(error\)/);
+      assert.doesNotMatch(turn.text, /INSTRUCTIONS/, "only new messages are sent");
+
+      // The learner answers in the card while the agent waits.
+      const reply = agent.next({ request: turn.request, text: "Let's see what you know.", calls: [{ tool: "probe", input: question }] }, "lesson_reply");
+      await card.has("What happens to its area?");
+      await card.has("CONFIDENCE");
+      if (shot) await card.page.screenshot({ path: shot });
+      await card.press("4 times as big");
+      await card.press("Submit answer");
+      turn = await reply;
+      assert.match(turn.text, /RESULT OF probe/);
+      assert.deepEqual(card.events.errors, []);
+      const { lesson } = /lesson (?<lesson>chat_\w+)/.exec(launch.text).groups;
+
+      // A side question goes to a fresh helper that never sees the pending answer.
+      const second = { ...question, question: "A square's side triples. What happens to its area?", explanation: "SPOILER nine tiles", correctAnswer: "a",
+        options: [{ label: "It becomes 9 times as big", value: "a" }, { label: "It triples", value: "b" }] };
+      turn = await agent.reply(turn.request, [{ tool: "probe", input: second }], "Now a harder one.");
+      assert.match(turn.text, /has not answered yet/);
+      const chat = () => agent.api("/api/chats/" + lesson);
+      const { messages } = await chat();
+      const prose = messages.findLast(m => JSON.stringify(m).includes("Now a harder one."));
+      const asked = agent.api("/api/chats/" + lesson + "/side-chats", { method: "POST", body: { anchor: { messageId: prose.id, partId: prose.id + "-t0", blockIndex: 0, blockText: "Now a harder one." }, text: "What does area mean?" } });
+      const { workers: [side] } = await agent.next();
+      assert.equal(side.kind, "side question");
+      assert(!side.prompt.includes("area"));
+      const helper = await agent.next({ job: side.job });
+      assert.match(helper.text, /What does area mean\?/);
+      assert.doesNotMatch(helper.text, /SPOILER/);
+      assert.match((await agent.reply(helper.request, undefined, "Area counts unit squares.")).text, /job is complete/);
+      await asked;
+
+      // Dismissing wakes nobody. The next message carries the dismissal and the side exchange.
+      const pending = await lastCall(agent, lesson, "probe");
+      await agent.api("/api/chats/" + lesson + "/dismiss", { method: "POST", body: { input: { type: "dismiss", toolCallId: pending.toolCallId ?? pending.id, answer: { kind: "quiz", dismissed: true } } } });
+      const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+      void say(agent, lesson, { type: "text", text: "Here is my sketch.", images: [{ type: "image", data: png, mimeType: "image/png" }] });
+      turn = await agent.next();
+      assert.match(turn.text, /dismiss/i);
+      assert.match(turn.text, /What does area mean\?[\s\S]*Area counts unit squares\./);
+      assert.match(turn.text, /Here is my sketch\./);
+      assert.deepEqual(turn.images.map(i => i.mimeType), ["image/png"]);
+
+      // The teacher gets the teacher's tools and can show the learner's own picture.
+      turn = await agent.reply(turn.request, [{ tool: "probe_done", input: { assessment: { strands: [{ strand: "Area", assessment: "Counts unit squares" }] } } }]);
+      if (!turn.request) turn = await agent.next();
+      const tools = await agent.next({ full: true });
+      for (const name of ["quiz", "plan_init", "show_image", "research", "visual", "demo", "pdf", "query_sessions"]) assert.match(tools.text, new RegExp("\\n" + name + ": "));
+      const picture = path.join(profile.dir, "../" + path.basename(profile.dir) + ".png");
+      await writeFile(picture, Buffer.from(png, "base64"));
+      try {
+        turn = await agent.reply(tools.request, [{ tool: "plan_init", input: { mermaid: "graph TD\nlength[Length] --> area[Area]" } }, { tool: "show_image", input: { path: picture, caption: "Your sketch" } }]);
+        assert.match(turn.text, /Shown to the learner/);
+      } finally { await rm(picture, { force: true }); }
+      const waiting = agent.reply(turn.request, [{ tool: "quiz", input: { ...question, type: "check", nodeId: "area" } }], "Look at your sketch.");
+      await card.has("Your sketch");
+      assert.doesNotMatch((await waiting).text, /\(error\)[\s\S]*/, (await waiting).text);
+
+      // Links and exports go through T3. Full screen too.
+      await card.frame.evaluate(() => { const a = document.createElement("a"); a.href = "https://example.com/page"; a.target = "_blank"; document.body.append(a); a.click(); a.remove(); });
+      await until(() => card.events.links.includes("https://example.com/page"), "the link in T3");
+      await card.frame.evaluate(id => { const a = document.createElement("a"); a.href = "/api/chats/" + id + "/markdown"; a.download = ""; document.body.append(a); a.click(); a.remove(); }, lesson);
+      const [file] = await until(() => card.events.files.length && card.events.files, "the export in T3");
+      assert.match(file.name, /\.md$/);
+      assert.match(Buffer.from(file.bytes).toString(), /area/i);
+      const outer = card.frame.parentFrame();
+      await outer.evaluate(() => [...document.querySelectorAll("#bar button")].at(-1).click());
+      await until(() => card.events.modes.includes("fullscreen"), "full screen");
+
+      // Once the agent has stopped waiting, the learner's answer asks T3 to wake it.
+      assert.deepEqual(card.events.messages, []);
+      await until(() => outer.evaluate(() => /paused/.test(document.querySelector("#bar").textContent)), "the paused agent");
+      // A teaching check stays closed while the learner reads and takes notes.
+      await until(() => card.frame.evaluate(() => {
+        const e = document.querySelector('[data-testid="teach-check-reveal"]');
+        (e?.matches("button") ? e : e?.querySelector("button"))?.click();
+        return !!e;
+      }), "the closed check");
+      await card.press("4 times as big");
+      await card.press("Submit answer");
+      await until(() => card.events.messages.length, "the wake message");
+      assert.deepEqual(card.events.messages, ["Continue my LearnHarness lesson. Call lesson_next."]);
+      turn = await agent.next();
+      assert.match(turn.text, /RESULT OF quiz/);
+
+      // Another T3 session can take the lesson over. It gets the whole history.
+      const other = await start("codex-mcp-client");
+      await other.call("lesson_open", { lesson });
+      assert.equal((await other.call("lesson_list")).lessons[0].lesson, lesson);
+      const resumed = await other.next();
+      assert.match(resumed.text, /You are the model inside[\s\S]*YOU, EARLIER:[\s\S]*RESULT OF quiz/);
+      assert((await agent.send("lesson_reply", { request: turn.request, text: "Late" })).isError);
+      other.reply(resumed.request, undefined, "Area grows with the square of the side.").catch(() => {}); // still waiting when the session closes
+      await card.has("Area grows with the square of the side.");
+      assert.deepEqual(card.events.errors, []);
+      console.log("Lesson: card, original tools, checks, side question, dismissal, images, export, wake and resume passed.");
+    } finally { await browser.close(); }
+  });
+}
+
+/** A lesson that has reached the teacher, without the card. */
+async function lessonWith(agent, topic) {
+  const { path: place } = (await agent.call("lesson_open", { topic })).raw.structuredContent;
+  const lesson = /chat_\w+/.exec(place)[0];
+  void say(agent, lesson, { type: "text", text: topic });
+  let turn = await agent.say(await agent.main(), [{ tool: "probe_done", input: { assessment: { strands: [{ strand: "Area", assessment: "Counts unit squares" }] } } }]);
+  turn = await agent.say(turn, [{ tool: "plan_init", input: { mermaid: "graph TD\nlength[Length] --> area[Area]" } }]);
+  assert.match(turn.text, /RESULT OF plan_init/);
+  return { lesson, turn };
+}
+async function allow(session, key, on = true) { return session.api("/__t3/background", { method: "POST", body: { key, on } }); }
+
+export async function checkBackground() {
+  await withProfile(async start => {
+    const agent = await start("claude-code");
+    let { lesson, turn } = await lessonWith(agent, "Area");
+    const automation = async () => (await agent.api("/__t3/background", { method: "POST", body: { key: "none", on: false } })).automation[lesson];
+    const research = { tool: "research", input: { question: "Is this right?" } };
+
+    // Without the learner's permission the job waits, and the lesson goes on.
+    turn = await agent.say(turn, [research]);
+    assert.match(turn.text, /RESULT OF research/);
+    assert(!(await agent.reply(turn.request, undefined, "I am checking that.")).workers);
+    assert.deepEqual((await allow(agent, "none", false)).held, [{ key: lesson, count: 1, title: "Area" }]);
+
+    // After it, a helper does the original job and the result reaches the teacher.
+    await allow(agent, lesson);
+    let job = await agent.job("researcher");
+    const work = await agent.next({ job });
+    assert.match(work.text, /background worker[\s\S]*built-in web search[\s\S]*web_search: [\s\S]*Is this right\?/);
+    assert.match((await agent.reply(work.request, undefined, "## Summary\nYes. [Source](https://example.com)")).text, /job is complete/);
+    turn = await agent.main();
+    assert.match(turn.text, /example\.com/);
+
+    // A usage limit stops background work for the lesson. The teacher hears about it, and new jobs wait again.
+    turn = await agent.say(turn, [research]);
+    await agent.reply(turn.request, undefined, "One more check.");
+    job = await agent.job("researcher");
+    await agent.next({ job });
+    await agent.call("lesson_stop", { job, reason: "quota" });
+    assert.match((await automation()).reason, /usage limit/);
+    assert((await agent.send("lesson_next", { job })).isError);
+    turn = await agent.say(await agent.main(), [research]);
+    assert(!(await agent.reply(turn.request, undefined, "Waiting.")).workers);
+
+    // Another provider needs a new choice.
+    await allow(agent, lesson);
+    const other = await start("codex-mcp-client");
+    await other.call("lesson_open", { lesson });
+    assert(!(await other.call("lesson_next")).workers);
+    assert.match((await automation()).reason, /Another provider/);
+    await allow(other, lesson);
+    await other.job("researcher");
+    console.log("Background: permission, original worker, delivery, usage limit and provider change passed.");
+  });
+}
+
+export async function checkArtifacts() {
+  await withProfile(async start => {
+    const agent = await start("claude-code");
+    let { lesson, turn } = await lessonWith(agent, "Area");
+    await allow(agent, lesson);
+    turn = await agent.say(turn, [{ tool: "visual", input: { brief: "A square" } }, { tool: "demo", input: { title: "Area", brief: "One slider" } }]);
+    await agent.reply(turn.request, undefined, "Two instruments are on their way.");
+    const figure = await agent.job("visualMaker"), instrument = await agent.job("demoBuilder");
+    await Promise.all([(async () => {
+      let work = await agent.next({ job: figure });
+      work = await agent.next({ request: work.request, calls: [{ tool: "write_svg", input: { svg } }] }, "lesson_reply");
+      assert.match(work.text, /Saved/);
+      work = await agent.next({ request: work.request, text: "Done" }, "lesson_reply");
+      assert(work.images.length && /without looking/.test(work.text), "the original loop makes the worker look");
+      assert.match((await agent.reply(work.request, undefined, "A plain square.")).text, /job is complete/);
+    })(), (async () => {
+      let work = await agent.next({ job: instrument });
+      const use = async (tool, input) => { work = await agent.next({ request: work.request, calls: [{ tool, input }], job: instrument }, "lesson_reply"); return work.text; };
+      await use("write_demo", { html: demo });
+      assert.match(await use("run_demo", { probe: "out.textContent" }), /PASSED[\s\S]*Area/);
+      assert.match((await agent.reply(work.request, undefined, "Drag the slider.")).text, /job is complete/);
+    })()]);
+    const seen = [];
+    while (!/A plain square/.test(seen.join()) || !/Drag the slider/.test(seen.join())) {
+      turn = await agent.main();
+      seen.push(turn.text);
+      await agent.reply(turn.request, undefined, "Here it is.");
+    }
+    const jobs = (await agent.api("/api/chats/" + lesson)).messages;
+    assert.match(JSON.stringify(jobs), /demo/);
+    console.log("Figures and demos: original workers, forced review, browser test and delivery passed.");
+  });
+}
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"><rect width="200" height="120" fill="white"/><rect x="40" y="20" width="80" height="80" fill="none" stroke="black"/></svg>';
+const demo = '<!doctype html><html><body><input id="side" type="range"><p id="out"></p><script>side.oninput=()=>out.textContent="Area "+side.value**2;side.oninput()</script></body></html>';
+
+export async function checkGraph(t3, chrome) {
+  await withProfile(async start => {
+    const agent = await start("claude-code");
+    const launch = await agent.call("lesson_open", {});
+    const { url, token, client } = (await agent.send("lesson_card"))._meta.learnharness;
+    const form = new FormData();
+    form.append("files", new File(["Area counts unit squares. Doubling a square's side quadruples its area."], "area.md", { type: "text/markdown" }));
+    form.append("paths", "area.md");
+    const imported = fetch(url + "api/graph/import", { method: "POST", body: form, headers: { "x-lh-t3": token, "x-lh-client": client } }).then(async res => ({ status: res.status, text: await res.text() }));
+    const { held } = await until(async () => { const s = await allow(agent, "none", false); return s.held.length && s; }, "the import");
+    assert.deepEqual(held, [{ key: "notes", count: 1, title: "imported notes" }]);
+    await allow(agent, "notes");
+    let { workers: [job] } = await agent.next();
+    assert.equal(job.kind, "extractor");
+    let work = await agent.next({ job: job.job });
+    assert.match(work.text, /Area counts unit squares/);
+    const schema = /\nsubmit_findings: [\s\S]*?\nSchema: (.*)/.exec(work.text)[1];
+    const place = JSON.parse(schema).properties.propositions.items.properties;
+    const findings = [{ id: "p1", name: "Area", statement: "Area counts unit squares." }, { id: "p2", name: "Quadratic growth", statement: "Doubling a square's side quadruples its area." }]
+      .map(p => ({ ...p, ...(place.messageId ? { messageId: /\[([^\]]+)\]/.exec(work.text)?.[1] } : {}) }));
+    const done = await agent.reply(work.request, [{ tool: "submit_findings", input: { propositions: findings, chains: [{ premises: ["p1"], conclusion: "p2" }] } }]);
+    assert.match(done.text, /job is complete/);
+    ({ workers: [job] } = await agent.next());
+    assert.equal(job.kind, "auditor");
+    work = await agent.next({ job: job.job });
+    assert.doesNotMatch(work.text, /area\.md[\s\S]*SOURCE TEXT/);
+    assert.match((await agent.reply(work.request, [{ tool: "submit_review", input: { links: [] } }])).text, /job is complete/);
+    const result = await imported;
+    assert.equal(result.status, 200, result.text);
+    assert.match(result.text, /"ok":true/);
+
+    // Practice that starts from picked propositions, with the original practice tools.
+    const graph = await agent.api("/api/graph");
+    assert.equal(graph.propositions.length, 2);
+    const { id } = await agent.api("/api/chats", { method: "POST", body: { title: "Practise area", kind: "practice",
+      graphContext: { propositions: graph.propositions.map(({ id, name, statement }) => ({ id, name, statement })) } } });
+    void say(agent, id, { type: "text", text: "Practise area" });
+    let turn = await agent.next();
+    assert.match(turn.text, /Doubling a square's side quadruples its area/);
+    for (const name of ["problem", "conclude", "list_propositions", "query_sessions", "grep_sessions"]) assert.match(turn.text, new RegExp("\\n" + name + ": "));
+    turn = await agent.reply(turn.request, [{ tool: "grep_sessions", input: { pattern: "area" } }, { tool: "list_sessions", input: {} }]);
+    assert.match(turn.text, /RESULT OF grep_sessions:/);
+    assert.match(turn.text, /RESULT OF list_sessions:[\s\S]*area/);
+    turn = await agent.reply(turn.request, [{ tool: "problem", input: { statement: "A side goes from 2 to 6. How does the area change?", mode: "composition", modelSolution: "SOLUTION nine times" } }]);
+    assert.doesNotMatch(turn.text, /RESULT OF problem \(error\)/, turn.text);
+    const problem = await lastCall(agent, id, "problem");
+    assert(problem, "the problem is saved");
+    void say(agent, id, { type: "thinking", problemCallId: problem.toolCallId ?? problem.id, text: "Three times the side, so nine times." });
+    turn = await agent.next();
+    assert.match(turn.text, /nine times/);
+
+    const browser = await puppeteer.launch({ headless: true, executablePath: chrome });
+    try {
+      const card = await openCard(t3, browser, agent, launch);
+      await card.has("CHAINS");
+      await card.press("Chains");
+      await card.has("1 chain · 2 nodes");
+      assert.deepEqual(card.events.errors, []);
+    } finally { await browser.close(); }
+    console.log("Graph: notes import, extraction, separate review, practice from the graph and session evidence passed.");
+  });
+}
+
+export async function checkSettings(t3, chrome) {
+  await withProfile(async start => {
+    const agent = await start("claude-code");
+    const launch = await agent.call("lesson_open", {});
+    // No key from this PC is used, and T3 is the only model offered.
+    const { statuses, ...keys } = await agent.api("/api/keys");
+    assert(!JSON.stringify([statuses, keys]).includes('"source":"env"'));
+    const models = await agent.api("/api/models");
+    assert.deepEqual(models.models.map(m => [m.provider, m.id, m.cost]), [["t3", "agent", null]]);
+
+    // The original settings change what the agent is told.
+    const segment = "prober/10-probe-doctrine.md";
+    await agent.api("/api/settings/prompts/" + segment, { method: "PUT", body: { text: "OVERRIDE: speak like a carpenter." } });
+    await agent.api("/api/settings/agent", { method: "PUT", body: { prompts: { [segment]: true } } });
+    const { path: place } = (await agent.call("lesson_open", { topic: "Area" })).raw.structuredContent;
+    void say(agent, /chat_\w+/.exec(place)[0], { type: "text", text: "Area" });
+    assert.match((await agent.next()).text, /OVERRIDE: speak like a carpenter\./);
+
+    // All five plugins start, and one opens inside the card.
+    const { plugins } = await agent.api("/api/plugins");
+    const names = ["coding-questions", "drawing-pad", "flashcards", "rich-code-blocks", "session-notes"];
+    assert.deepEqual(plugins.map(p => p.id).filter(id => names.includes(id)).sort(), names);
+    for (const { id, enabled } of plugins) if (names.includes(id) && !enabled) await agent.api("/api/plugins/" + id, { method: "PUT", body: { enabled: true } });
+    for (const p of (await agent.api("/api/plugins")).plugins) assert(!p.error, p.id + ": " + p.error);
+    const browser = await puppeteer.launch({ headless: true, executablePath: chrome });
+    try {
+      const card = await openCard(t3, browser, agent, launch);
+      await card.press("Settings");
+      await card.press("Core plugins");
+      await card.has("Flashcards");
+      await card.page.keyboard.press("Escape");
+      assert.deepEqual(card.events.errors, []);
+    } finally { await browser.close(); }
+    console.log("Settings: blocked keys, prompt override, five plugins and the settings screen passed.");
+  });
 }
