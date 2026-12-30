@@ -552,6 +552,26 @@ export async function checkRelay() {
   assert.equal((await old.next("x", { wait: 20 })).workers[0].job, "moved");
   old.runClosed({ runId: "moved" });
   await moved;
+  // A history summary that a helper already has moves with the lesson, because the lesson can't go on without it.
+  old.runOpened({ role: "extractor", foreground: true, runId: "summary", sourceId: one });
+  const summarize = () => old.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [{ role: "system", content: "", toolsAdded: [{ name: "work", description: "", parameters: {} }] }] }, { sessionId: "summary" }).result();
+  const summary = summarize();
+  await delay(20);
+  assert.equal((await old.next("x", { wait: 20 })).workers[0].job, "summary");
+  const { request } = await old.next("x", { job: "summary", wait: 20 });
+  old.own("y", one);
+  await assert.rejects(old.reply("x", { request, text: "Late", wait: 20 }), /another T3 thread/);
+  assert.equal((await old.next("y", { wait: 20 })).workers[0].job, "summary");
+  // The same while the helper waits for its tool. It doesn't take the job back.
+  const waits = old.reply("y", { request: (await old.next("y", { job: "summary", wait: 20 })).request, calls: [{ tool: "work", input: {} }], wait: 5000 });
+  await summary;
+  old.own("x", one);
+  assert((await waits).done);
+  const rest = summarize();
+  await delay(20);
+  assert.equal((await old.next("x", { wait: 20 })).workers[0].job, "summary");
+  old.runClosed({ runId: "summary" });
+  await rest;
   await rm(file + ".old");
 
   relay.automate("b", two, true);

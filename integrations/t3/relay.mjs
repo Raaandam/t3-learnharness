@@ -58,6 +58,12 @@ function describe(message, images) {
   return "INSTRUCTIONS:\n" + parts.filter(Boolean).join("\n\n");
 }
 
+const record = value => value && typeof value === "object" && !Array.isArray(value) ? value : {};
+/** What a file of saved choices holds. A missing or damaged file holds none. */
+export function readRecord(file) {
+  try { return record(JSON.parse(readFileSync(file, "utf8"))); } catch { return {}; }
+}
+
 export class Relay {
   #file; #titleOf; #silent; #idle;
   #clients = new Map(); // one per open T3 thread: { id, state, since, idleSince, sessions }
@@ -79,11 +85,9 @@ export class Relay {
     this.#limit = limit;
     this.#silent = silentMs;
     this.#idle = idleMs;
-    let saved;
-    try { saved = JSON.parse(readFileSync(file, "utf8")); } catch { /* no choices yet */ }
-    saved = Object(saved);
-    this.#automation = (saved.threads ? saved.choices : saved) ?? {}; // earlier versions kept only the choices
-    this.#owners = new Map(Object.entries(saved.threads ?? {}));
+    const saved = readRecord(file);
+    this.#automation = record(saved.threads ? saved.choices : saved); // earlier versions kept only the choices
+    this.#owners = new Map(Object.entries(record(saved.threads)));
     this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
   }
 
@@ -146,6 +150,8 @@ export class Relay {
     if (!key) return;
     if (this.#owners.get(key) !== client) {
       this.#owners.set(key, client);
+      // The lesson waits for these, so they move with it, also when a helper of the other thread has them.
+      for (const lane of this.#lanes.values()) if (lane.key === key && lane.kind !== "main" && lane.foreground) Object.assign(lane, { client: undefined, issued: false, seen: [] });
       this.#save();
     }
     this.#suits(key, client);
@@ -174,8 +180,7 @@ export class Relay {
     const ready = [...this.#waiting(client).filter(l => l.kind === "main"), ...this.#startable(client)].map(l => l.request.id);
     if (this.#notes.has(client)) ready.unshift(this.#notes.get(client).id);
     // The graph work of every lesson waits for a review, also for one of another thread where no agent is active.
-    const review = [...this.#lanes.values()].find(l => l.role === "auditor" && l.request && !l.issued && this.#clientOf(l) !== client &&
-      (this.#clients.get(this.#clientOf(l))?.state ?? "away") === "away");
+    const review = [...this.#lanes.values()].find(l => l.role === "auditor" && l.request && !l.issued && this.#clientOf(l) !== client && this.#idles(this.#clientOf(l)));
     return { agent: name, state, since, blocked: review && (review.shared ? "Graph updates wait for " + sharedTitle(review.key) + ". Open the T3 thread that started this."
       : "Graph updates wait for \"" + this.#titleOf(review.key) + "\". Continue that lesson to finish them."), connected: this.#clients.has(client),
       ready, automation: this.#automation, shared: Object.entries(SHARED).map(([kind, title]) => [kind + ":" + name, "for " + title]),
@@ -237,16 +242,17 @@ export class Relay {
     const agent = this.#agent(client);
     if (full) for (const lane of this.#lanes.values()) if (lane.kind === "main" && this.#clientOf(lane) === client) lane.seen = [];
     this.#state(agent, "listening");
+    const began = agent.idleSince ?? Date.now();
     let result;
     try {
       const name = this.#names.get(client);
-      result = await this.#until(() => { this.verify(client, name); return this.#pick(client); }, wait, signal);
+      result = await this.#until(() => { this.verify(client, name); return this.#pick(client); }, Math.min(wait, began + this.#idle - Date.now()), signal);
       if (result) {
         agent.idleSince = undefined;
         return result;
       }
-      agent.idleSince ??= Date.now();
-      if (Date.now() - agent.idleSince < this.#idle)
+      agent.idleSince = began;
+      if (Date.now() - began < this.#idle)
         return result = { text: "The learner has not answered yet. Call lesson_next again now. A later result says when to end your turn." };
       return { text: "The learner is away. End your turn without a message. Their next answer will start a new turn." };
     } finally {
@@ -255,7 +261,11 @@ export class Relay {
       if (!result) agent.idleSince = undefined;
       // An agent that was told to wait again but doesn't has ended its turn.
       const { since } = agent;
-      if (result && idleSince) setTimeout(() => { if (agent.since === since && agent.state === "listening") this.#state(agent, "away"); }, BETWEEN).unref();
+      if (result && idleSince) setTimeout(() => {
+        if (agent.since !== since || agent.state !== "listening") return;
+        agent.idleSince = undefined;
+        this.#state(agent, "away");
+      }, BETWEEN).unref();
     }
   }
 
@@ -321,7 +331,13 @@ export class Relay {
   async #follow(client, lane, wait, signal) {
     // LearnHarness announces every run of several steps. Anything else is a single request of a plugin.
     if (!lane.known && !lane.request) this.#close(lane);
-    const done = () => lane.closed || lane.stopped ? { done: true, text: COMPLETE } : lane.request && this.#deliver(client, lane);
+    const name = this.#names.get(client);
+    const done = () => {
+      // The job can also have moved to another thread with its lesson.
+      if (lane.closed || lane.stopped || lane.client !== client) return { done: true, text: COMPLETE };
+      this.verify(client, name);
+      return lane.request && this.#deliver(client, lane);
+    };
     return await this.#until(done, wait, signal) ?? { text: "The tool is still running. Call lesson_next with job " + lane.id + " now." };
   }
 
@@ -360,6 +376,7 @@ export class Relay {
     if (!lane || lane.kind === "main") throw new Error("This job is finished or was stopped. End your task now.");
     if (this.#clientOf(lane) !== client) throw new Error("This job belongs to another T3 thread. End your task now.");
     if (lane.stopped || !this.#allowed(lane)) throw new Error("The learner turned background work off. End your task now.");
+    if (lane.client !== client) Object.assign(lane, { client, seen: [] });
     Object.assign(lane, { issued: true, touched: Date.now() });
     return lane;
   }
@@ -367,6 +384,11 @@ export class Relay {
     const agent = this.#clients.get(client);
     if (!agent) throw new Error("This T3 thread is not connected. Call lesson_open.");
     return agent;
+  }
+  /** No agent is active in this thread. One that was stopped in T3 only falls silent. */
+  #idles(client) {
+    const { state = "away", since } = this.#clients.get(client) ?? {};
+    return state === "away" || state === "working" && Date.now() - since > this.#silent;
   }
   #clientOf(lane) {
     const owner = this.#owners.get(lane.key);

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const data = fileURLToPath(new URL("./data/", import.meta.url));
-const profile = process.env.LH_T3_DATA_DIR ?? path.join(data, "app");
+const profile = path.resolve(process.env.LH_T3_DATA_DIR ?? path.join(data, "app"));
 const NODE = "26.15.1", MIN_NODE = [22, 19];
 const npm = process.env.npm_execpath;
 
@@ -154,7 +154,7 @@ LearnHarness works on this PC. T3 Code needs to know about it once.
 Paste this into any T3 thread:
 
   Use t3_mcp_server_update to add the MCP server "learnharness" to this environment,
-  with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}]${process.env.LH_T3_DATA_DIR ? ",\n  and the environment variable LH_T3_DATA_DIR set to " + JSON.stringify(path.resolve(profile)) : ""}.
+  with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}]${process.env.LH_T3_DATA_DIR ? ",\n  and the environment variable LH_T3_DATA_DIR set to " + JSON.stringify(profile) : ""}.
 
 Then start a new thread and write: Teach me something with LearnHarness.`);
 } catch (error) {

@@ -79,7 +79,7 @@
       return [...(automation[key]?.reason ? [part("span", { textContent: automation[key].reason })] : []), label];
     });
     document.querySelector("#bar").replaceChildren(
-      part("span", { role: "status", textContent: problem ?? (away ? panel ? "Send \"continue\" in this T3 thread to go on." : "T3 needs your confirmation to continue." : slow ? "The T3 agent has not replied yet."
+      part("span", { role: "status", textContent: problem ?? (away ? panel ? "Send \"continue\" in this T3 thread to go on." : "T3 needs your confirmation to continue." : slow ? "The T3 agent has not replied yet." + (panel ? " If it stopped, send \"continue\" in this T3 thread." : "")
         : { working: "The T3 agent is working.", listening: "The T3 agent is ready.", away: "The T3 agent is paused until you answer." }[agent]) }),
       ...(!panel && (away || slow) ? [part("button", { textContent: "Continue in T3", onclick: wake })] : []),
       ...(blocked ? [part("span", { textContent: blocked })] : []),

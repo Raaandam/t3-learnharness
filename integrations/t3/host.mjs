@@ -12,7 +12,7 @@ import { pipeline } from "node:stream/promises";
 import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { register } from "tsx/esm/api";
-import { Relay } from "./relay.mjs";
+import { readRecord, Relay } from "./relay.mjs";
 
 const [dataDir, port] = [path.resolve(process.argv[2]), Number(process.argv[3])];
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -125,8 +125,7 @@ setFileAccessPolicy(() => {
   return policy.restricted && !policy.error ? { ...policy, folders: [...policy.folders, attachments] } : policy;
 });
 const storageFile = path.join(dataDir, "t3-browser.json");
-let storage = {};
-try { storage = JSON.parse(readFileSync(storageFile, "utf8")); } catch { /* only window sizes and open tabs */ }
+const storage = readRecord(storageFile); // window sizes and open tabs
 const tickets = new Map(); // one download each
 const links = new Map(); // one panel each
 

@@ -36,7 +36,7 @@ These runs also found problems that the offline checks had missed. All are fixed
 | Windows Server 2025, macOS 15 (Apple Silicon), Ubuntu 24.04 in GitHub Actions | Passed, also when run twice |
 | Windows 11, with import of an existing profile | Passed. The key files stayed out of the copy. |
 
-Setup ends with a self-test that starts the server the way T3 does and opens the app. The workflow is [t3.yml](../../.github/workflows/t3.yml). Lessons inside T3 Code were tested on Windows only.
+Setup ends with a self-test that starts the server the way T3 does and loads the app's page. The lesson checks run the app in a browser. The workflow is [t3.yml](../../.github/workflows/t3.yml). Lessons inside T3 Code were tested on Windows only.
 
 ## Offline checks
 
@@ -73,4 +73,5 @@ Add `--only=checkLesson,checkPanel` to run some of them. After a T3 update, chan
 
 - Teaching quality compared with the desktop app. The prompts, tools and checks are the same, but nobody has compared lessons side by side.
 - Lessons in T3 Code on macOS and Linux
+- A change of provider inside one T3 thread during a live lesson. The offline checks cover it.
 - Community plugins other than the five core plugins

@@ -2,7 +2,7 @@
 // storage and history, and every request to the local server needs the token added.
 const place = JSON.parse(decodeURIComponent(location.hash.slice(1)) || "{}");
 const { token, client, card } = place;
-const uploads = []; // attached files on their way to the local server
+const uploads = new Map(); // attached files on their way to the local server, by the ID in their path
 const local = input => {
   const url = new URL(input instanceof Request ? input.url : input, location.href);
   return url.origin === new URL(location.href).origin ? url : undefined;
@@ -11,7 +11,8 @@ const nativeFetch = window.fetch.bind(window);
 window.fetch = async (input, init) => {
   const url = local(input);
   if (!url) return nativeFetch(input, init);
-  if (uploads.length && url.pathname.startsWith("/api/") && init?.method && init.method !== "GET") await Promise.all(uploads.splice(0));
+  // A message waits for the files it mentions, and fails if one could not be copied.
+  if (url.pathname.startsWith("/api/") && typeof init?.body === "string") for (const [id, sent] of uploads) if (init.body.includes(id)) await sent;
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.set("x-lh-t3", token);
   headers.set("x-lh-client", client);
@@ -101,8 +102,8 @@ function attach(folder, files) {
     const res = await fetch("/__t3/attach?path=" + encodeURIComponent(id + "/" + name), { method: "POST", body: file });
     if (!res.ok) throw new Error(name + " could not be attached.");
   })));
-  sent.catch(() => {}); // the next message reports it
-  uploads.push(sent);
+  uploads.set(id, sent);
+  sent.then(() => uploads.delete(id), () => {}); // the message with this file reports a failure
   return { path: [boot.files.dir, id, folder].join(boot.files.separator), sent };
 }
 const MAX_FILES = 2000;
