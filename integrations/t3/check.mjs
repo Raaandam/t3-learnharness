@@ -524,7 +524,13 @@ export async function checkRelay() {
   void ask("chat_four");
   const before = await next("c");
   await relay.reply("c", { request: before.request, text: "Hello", wait: 50 });
+  relay.runOpened({ role: "sideQuestion", runId: "side", sourceId: "chat_four" });
+  void ask("side");
+  assert.equal((await next("c")).workers[0].job, "side");
   relay.connect("c", "claude-code");
+  assert.throws(() => relay.verify("c", "codex-mcp-client"), /Another agent/);
+  assert.equal(relay.status("c").state, "away");
+  assert.equal((await next("c")).workers[0].job, "side", "the new agent answers a side question that the old one had");
   void ask("chat_four");
   assert.match((await next("c")).text, /You are the model inside/);
   assert.equal((await next("b")).workers[0].job, "raw-b");
@@ -538,23 +544,28 @@ export async function checkRelay() {
   old.connect("y", "codex-mcp-client");
   assert(old.status("x").automation[one].on);
   old.own("y", one);
+  old.runOpened({ role: "researcher", runId: "moved", sourceId: one });
+  const moved = old.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [] }, { sessionId: "moved" }).result();
   old.automate("x", one, true);
-  await old.next("y", { wait: 20 });
-  assert.equal(old.status("x").automation[one].provider, "antigravity");
+  await delay(20);
+  assert(!(await old.next("y", { wait: 20 })).workers);
+  assert.equal((await old.next("x", { wait: 20 })).workers[0].job, "moved");
+  old.runClosed({ runId: "moved" });
+  await moved;
   await rm(file + ".old");
 
+  relay.automate("b", two, true);
   // After a restart, work of a lesson waits for its own thread, also when another thread is used first.
   const later = new Relay({ file, titleOf: key => key });
   later.connect("x", "antigravity");
   later.runOpened({ role: "researcher", runId: "r9", sourceId: two });
   const resumed = later.for("x", () => later.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [{ role: "user", content: "Private" }] }, { sessionId: "r9" }).result());
-  later.automate("b", two, true);
   assert(!(await later.next("x", { wait: 50 })).workers);
   // A review whose thread is closed is named, because the graph waits for it.
   later.runOpened({ role: "auditor", runId: "held", sourceId: two });
   const held = later.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [] }, { sessionId: "held" }).result();
   await delay(20);
-  assert.equal(later.status("x").blocked, two);
+  assert.match(later.status("x").blocked, /"chat_two"/);
   later.runClosed({ runId: "held" });
   await held;
   later.connect("b", "antigravity");

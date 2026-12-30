@@ -152,8 +152,10 @@ if (!response?.ok) tell({ learnharness: "lost" });
 else {
   boot = await response.json();
   window.lh = desktop;
-  Object.defineProperty(window, "localStorage", { value: storage(Object.entries(boot.storage), (key, value) => void post("/__t3/storage", { key, value })) });
-  Object.defineProperty(window, "sessionStorage", { value: storage([]) });
+  const kept = Object.entries(boot.storage), tab = "t3-tab:" + card + ":", save = (key, value) => void post("/__t3/storage", { key, value });
+  Object.defineProperty(window, "localStorage", { value: storage(kept, save) });
+  // A first message that was not sent yet survives a reload of this card, as in a browser tab.
+  Object.defineProperty(window, "sessionStorage", { value: storage(kept.filter(([key]) => key.startsWith(tab)).map(([key, value]) => [key.slice(tab.length), value]), (key, value) => save(tab + key, value)) });
   document.documentElement.classList.add(boot.theme.mode);
   for (const [name, value] of Object.entries(boot.vars)) document.documentElement.style.setProperty(name, value);
   const saved = "t3-place:" + card;

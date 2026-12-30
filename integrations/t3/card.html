@@ -71,7 +71,8 @@
     // One choice per lesson. Outside a lesson, the ones for imported notes and plugins, once they were used.
     const choices = lesson ? [[lesson, "in this lesson"]] : shared.filter(([key]) => automation[key]);
     const labels = choices.flatMap(([key, where]) => {
-      const box = part("input", { type: "checkbox", checked: !!automation[key]?.on, onchange: event => allow(key, event.target.checked) });
+      const { on, provider = name } = automation[key] ?? {};
+      const box = part("input", { type: "checkbox", checked: !!on && provider === name, onchange: event => allow(key, event.target.checked) });
       const label = part("label", { title: "Lets " + (/codex/i.test(name) ? "Codex" : /claude/i.test(name) ? "Claude Code" : "your T3 agent") +
         " start helper agents for research, figures, demos and your knowledge graph. They use your subscription." });
       label.append(box, "Background work " + where + (held.some(job => job.key === key) ? " (waiting for you)" : ""));
@@ -81,7 +82,7 @@
       part("span", { role: "status", textContent: problem ?? (away ? panel ? "Send \"continue\" in this T3 thread to go on." : "T3 needs your confirmation to continue." : slow ? "The T3 agent has not replied yet."
         : { working: "The T3 agent is working.", listening: "The T3 agent is ready.", away: "The T3 agent is paused until you answer." }[agent]) }),
       ...(!panel && (away || slow) ? [part("button", { textContent: "Continue in T3", onclick: wake })] : []),
-      ...(blocked ? [part("span", { textContent: "Graph updates wait for \"" + blocked + "\". Continue it to finish them." })] : []),
+      ...(blocked ? [part("span", { textContent: blocked })] : []),
       ...held.filter(({ key }) => !choices.some(([shown]) => shown === key)).map(({ key, title }) =>
         part("button", { textContent: "Allow background work for " + title, onclick: () => allow(key, true) })),
       ...labels,

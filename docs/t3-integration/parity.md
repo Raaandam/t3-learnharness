@@ -67,7 +67,8 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | Feature | State | Note |
 |---|---|---|
 | Five core plugins: flashcards, coding questions, drawing pad, rich code blocks, session notes | Original | |
-| Community plugins, plugin settings, plugin agents | Original | |
+| Community plugins, plugin settings, plugin agents | Original | See the next row for model options |
+| Model options that a plugin sets | Adapted | A request without tools is respected. T3 agents have no temperature, token limit or thinking level per request. A time limit meant for a model API is not applied either, because it would end good work of an agent or a job that waits for your permission. Cancelling works. |
 | Settings, themes, layouts, shortcuts | Original | |
 | Open the plugins folder, downloads, external links | Adapted | Through the local server or T3 |
 | Model choice for each role | Adapted | The T3 thread's model does all roles. Choose it in T3. |

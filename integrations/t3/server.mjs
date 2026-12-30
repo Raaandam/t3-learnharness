@@ -32,7 +32,7 @@ const waitMs = () => Number(process.env.LH_T3_WAIT_MS ?? (/claude/i.test(agentNa
 function request(host, pathname, { body, signal } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(origin + pathname, { method: body ? "POST" : "GET", signal,
-      headers: { "x-lh-t3": host.token, "x-lh-client": client, "content-type": "application/json" } }, resolve);
+      headers: { "x-lh-t3": host.token, "x-lh-client": client, "x-lh-agent": encodeURIComponent(agentName()), "content-type": "application/json" } }, resolve);
     req.on("error", reject);
     req.end(body && JSON.stringify(body));
   });

@@ -209,7 +209,8 @@ async function callApi(req, res, url, client) {
       body = await bodyOf(req);
       try { key ??= JSON.parse(body).chatId; } catch { /* the route reports it */ }
     } else body = Readable.toWeb(req);
-    if (client) relay.own(client, key);
+    // Renaming or deleting a lesson and turning a figure's colors are no work on it.
+    if (client) relay.own(client, req.method === "POST" && !url.pathname.endsWith("/artifact-ui") ? key : undefined);
   }
   const response = await relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
     { params: Promise.resolve(found.params) }));
@@ -303,6 +304,7 @@ async function handle(req, res) {
   if (agent) {
     try {
       const input = await jsonOf(req);
+      relay.verify(client, decodeURIComponent(req.headers["x-lh-agent"] ?? ""));
       return sendJson(res, await agentCalls[agent](client, { ...input, signal: closed(res) }));
     } catch (error) {
       if (error.name === "AbortError") return res.end();

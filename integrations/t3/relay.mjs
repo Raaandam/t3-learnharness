@@ -4,7 +4,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
-import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall, getCurrentTools } from "@earendil-works/pi-ai";
 
 // Bytes an agent gets at once. Antigravity moves anything above 10,240 bytes to a file.
 const pageOf = name => /codex|claude/i.test(name) ? 30_000 : 9000;
@@ -37,15 +37,6 @@ const hash = value => createHash("sha256").update(JSON.stringify(value)).digest(
 const blocksOf = content => typeof content === "string" ? [{ type: "text", text: content }] : content ?? [];
 const fingerprint = ({ role, content, sections, toolsAdded, toolsRemoved, toolName, isError }) =>
   hash([role, content, sections, toolsAdded, toolsRemoved, toolName, isError]);
-
-function toolsOf(messages) {
-  const tools = new Set();
-  for (const m of messages) {
-    for (const t of m.toolsAdded ?? []) tools.add(t.name);
-    for (const t of m.toolsRemoved ?? []) tools.delete(t.name);
-  }
-  return tools;
-}
 
 function describe(message, images) {
   const text = blocksOf(message.content).map(b => {
@@ -88,9 +79,10 @@ export class Relay {
     this.#limit = limit;
     this.#silent = silentMs;
     this.#idle = idleMs;
-    let saved = {};
+    let saved;
     try { saved = JSON.parse(readFileSync(file, "utf8")); } catch { /* no choices yet */ }
-    this.#automation = saved.threads ? saved.choices : saved; // earlier versions kept only the choices
+    saved = Object(saved);
+    this.#automation = (saved.threads ? saved.choices : saved) ?? {}; // earlier versions kept only the choices
     this.#owners = new Map(Object.entries(saved.threads ?? {}));
     this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
   }
@@ -102,7 +94,9 @@ export class Relay {
 
   stream = (model, context, options) => {
     const faux = createFauxCore({ provider: model.provider, api: model.api });
-    faux.appendResponses([() => this.#ask(context.messages, options)]);
+    // A plugin can list tools and still ask for an answer without them.
+    const messages = options?.toolChoice === "none" ? context.messages.map(m => ({ ...m, toolsAdded: undefined, toolsRemoved: undefined })) : context.messages;
+    faux.appendResponses([() => this.#ask(messages, options)]);
     return faux.streamSimple(model, context, options);
   };
   runOpened(run) { this.#runs.set(run.runId, run); }
@@ -179,9 +173,11 @@ export class Relay {
     // What the conversation's agent has to do next. Helpers that run need nothing from it.
     const ready = [...this.#waiting(client).filter(l => l.kind === "main"), ...this.#startable(client)].map(l => l.request.id);
     if (this.#notes.has(client)) ready.unshift(this.#notes.get(client).id);
-    // The graph work of every lesson waits for a review, also for one whose thread is closed.
-    const review = [...this.#lanes.values()].find(l => l.role === "auditor" && l.request && !this.#clients.has(this.#clientOf(l)));
-    return { agent: name, state, since, blocked: review && (sharedTitle(review.key) ?? this.#titleOf(review.key)), connected: this.#clients.has(client),
+    // The graph work of every lesson waits for a review, also for one of another thread where no agent is active.
+    const review = [...this.#lanes.values()].find(l => l.role === "auditor" && l.request && !l.issued && this.#clientOf(l) !== client &&
+      (this.#clients.get(this.#clientOf(l))?.state ?? "away") === "away");
+    return { agent: name, state, since, blocked: review && (review.shared ? "Graph updates wait for " + sharedTitle(review.key) + ". Open the T3 thread that started this."
+      : "Graph updates wait for \"" + this.#titleOf(review.key) + "\". Continue that lesson to finish them."), connected: this.#clients.has(client),
       ready, automation: this.#automation, shared: Object.entries(SHARED).map(([kind, title]) => [kind + ":" + name, "for " + title]),
       held: Object.entries(held).map(([key, count]) => ({ key, count, title: sharedTitle(key) ?? this.#titleOf(key) })) };
   }
@@ -197,18 +193,24 @@ export class Relay {
     const agent = this.#clients.get(id) ?? { id, state: "away", since: Date.now(), sessions: 0 };
     this.#clients.set(id, Object.assign(agent, { sessions: agent.sessions + 1 }));
     const changed = this.#names.get(id) !== name;
-    if (changed) Object.assign(agent, { lesson: undefined, era: Symbol() }); // era ends what the old agent still waits for
-    for (const lane of this.#lanes.values()) {
-      if (lane.shared) lane.from ??= id; // it started before any thread was there
-      if ((lane.client ?? lane.from) !== id) continue;
-      if (changed) lane.seen = []; // the new agent knows nothing yet
-      if (!lane.shared) continue;
-      if (changed && (lane.issued || lane.role === "auditor")) this.#halt(lane, "This T3 thread changed its provider.");
-      lane.key = lane.shared + ":" + name;
-    }
     this.#names.set(id, name);
     this.#last ??= id;
-    for (const [key, owner] of this.#owners) if (owner === id) this.#suits(key, id); // the thread can have changed its provider
+    const ofThread = lane => (lane.client ?? lane.from) === id;
+    for (const lane of this.#lanes.values()) {
+      if (!lane.shared) continue;
+      lane.from ??= id; // it started before any thread was there
+      if (ofThread(lane)) lane.key = lane.shared + ":" + name;
+    }
+    // The thread can have changed its provider. Then this stops the helpers of its lessons.
+    for (const [key, owner] of this.#owners) if (owner === id) this.#suits(key, id);
+    if (changed) {
+      for (const lane of [...this.#lanes.values()].filter(ofThread)) {
+        if (lane.shared && (lane.issued || lane.role === "auditor")) this.#halt(lane, "This T3 thread changed its provider.");
+        else Object.assign(lane, { client: undefined, issued: false, seen: [] }); // the new agent starts it again
+      }
+      Object.assign(agent, { lesson: undefined, idleSince: undefined });
+      this.#state(agent, "away"); // what the old agent was doing says nothing about the new one
+    }
     this.#changed();
     return () => {
       if (--agent.sessions) return;
@@ -218,6 +220,11 @@ export class Relay {
       for (const lane of this.#lanes.values()) if (lane.client === id) Object.assign(lane, { client: undefined, issued: false, seen: [] });
       this.#changed();
     };
+  }
+
+  /** After a thread changed its provider, the old agent can still be there for a moment. */
+  verify(client, name) {
+    if (name && name !== this.#names.get(client)) throw new Error("Another agent works in this T3 thread now. End your turn.");
   }
 
   /** Wait for the next request. A worker passes its job. */
@@ -232,8 +239,8 @@ export class Relay {
     this.#state(agent, "listening");
     let result;
     try {
-      const { era } = agent;
-      result = await this.#until(() => agent.era === era ? this.#pick(client) : { text: "Another agent works in this thread now. End your turn." }, wait, signal);
+      const name = this.#names.get(client);
+      result = await this.#until(() => { this.verify(client, name); return this.#pick(client); }, wait, signal);
       if (result) {
         agent.idleSince = undefined;
         return result;
@@ -257,7 +264,7 @@ export class Relay {
     if (!lane) return { text: "That request was stopped, so nothing was saved. The lesson agent calls lesson_next now. A helper ends its task." };
     if (this.#clientOf(lane) !== client) throw new Error("This request belongs to another T3 thread.");
     if (!text.trim() && !calls.length) throw new Error("Send text, calls or both.");
-    const tools = toolsOf(lane.request.messages);
+    const tools = new Set(getCurrentTools(lane.request.messages).map(t => t.name));
     const unknown = calls.find(call => !tools.has(call.tool));
     if (unknown) throw new Error("There is no tool named " + unknown.tool + ". Available: " + ([...tools].join(", ") || "none") + ".");
     const message = fauxAssistantMessage([...(text.trim() ? [fauxText(text)] : []), ...calls.map(({ tool, input }) => fauxToolCall(tool, input))],

@@ -64,7 +64,7 @@ function CardBar() {
   useEffect(() => {
     if (!status) return;
     const { backgroundColor, color, colorScheme } = getComputedStyle(document.body);
-    tell({ learnharness: "status", status, lesson: /^\/chat\/(chat_\w+)/.exec(href)?.[1], style: { backgroundColor, color, colorScheme } });
+    tell({ learnharness: "status", status, lesson: /^\/chat\/(chat_[\w-]+)/.exec(href)?.[1], style: { backgroundColor, color, colorScheme } });
   }, [status, href, look]);
   return null;
 }
