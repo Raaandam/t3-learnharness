@@ -33,7 +33,7 @@
   const requests = panel ? {
     open: ({ url }) => window.open(url, "_blank", "noopener"),
     download({ file: { resource, uri, name } }) {
-      const href = uri ?? URL.createObjectURL(new Blob([Uint8Array.from(atob(resource.blob), c => c.charCodeAt(0))], { type: resource.mimeType }));
+      const href = uri?.replace("learnharness://", "/__t3/") ?? URL.createObjectURL(new Blob([Uint8Array.from(atob(resource.blob), c => c.charCodeAt(0))], { type: resource.mimeType }));
       part("a", { href, download: name ?? resource.name }).click();
     },
   } : {
@@ -68,19 +68,22 @@
     // Ask T3 once per request. T3 shows its own confirmation.
     if (!panel && away && asked !== waiting) timer = setTimeout(() => { asked = waiting; wake(); }, 1500);
     else if (agent === "working" && waiting) timer = setTimeout(draw, 10000);
-    const choice = automation[lesson];
-    const box = part("input", { type: "checkbox", checked: !!choice?.on, onchange: event => allow(lesson, event.target.checked) });
-    const label = part("label", { title: "Lets " + (/codex/i.test(name) ? "Codex" : /claude/i.test(name) ? "Claude Code" : "your T3 agent") +
-      " start helper agents for research, figures, demos and your knowledge graph. They use your subscription." });
-    label.append(box, "Background work in this lesson" + (held.some(({ key }) => key === lesson) ? " (waiting for you)" : ""));
+    // One choice per lesson. Outside a lesson, the ones for imported notes and plugins, once they were used.
+    const choices = lesson ? [[lesson, "in this lesson"]] : [["notes", "for imported notes"], ["plugins", "for plugins"]].filter(([key]) => automation[key]);
+    const labels = choices.flatMap(([key, where]) => {
+      const box = part("input", { type: "checkbox", checked: !!automation[key]?.on, onchange: event => allow(key, event.target.checked) });
+      const label = part("label", { title: "Lets " + (/codex/i.test(name) ? "Codex" : /claude/i.test(name) ? "Claude Code" : "your T3 agent") +
+        " start helper agents for research, figures, demos and your knowledge graph. They use your subscription." });
+      label.append(box, "Background work " + where + (held.some(job => job.key === key) ? " (waiting for you)" : ""));
+      return [...(automation[key]?.reason ? [part("span", { textContent: automation[key].reason })] : []), label];
+    });
     document.querySelector("#bar").replaceChildren(
       part("span", { role: "status", textContent: problem ?? (away ? panel ? "Send \"continue\" in this T3 thread to go on." : "T3 needs your confirmation to continue." : slow ? "The T3 agent has not replied yet."
         : { working: "The T3 agent is working.", listening: "The T3 agent is ready.", away: "The T3 agent is paused until you answer." }[agent]) }),
       ...(!panel && (away || slow) ? [part("button", { textContent: "Continue in T3", onclick: wake })] : []),
-      ...held.filter(({ key }) => key !== lesson).map(({ key, title }) =>
+      ...held.filter(({ key }) => !choices.some(([shown]) => shown === key)).map(({ key, title }) =>
         part("button", { textContent: "Allow background work for " + title, onclick: () => allow(key, true) })),
-      ...(choice?.reason ? [part("span", { textContent: choice.reason })] : []),
-      ...(lesson ? [label] : []),
+      ...labels,
       ...(panel ? [] : [part("button", { textContent: "Browser panel", title: "Opens LearnHarness in T3's browser panel, where you can use your microphone.",
         onclick: () => ask({ learnharness: "panel" }) }),
       part("button", { textContent: document.body.dataset.mode === "fullscreen" ? "Exit full screen" : "Full screen", onclick: () => act("fullscreen") })]));

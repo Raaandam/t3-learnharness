@@ -87,7 +87,7 @@ export async function runSubagent(tools: AgentTool<any, any>[], opts: SubagentRu
 	const sessionId = randomUUID();
 	// Captures have a core-role identity. Explicit plugin engines have no such
 	// role; do not misattribute them or invent a new capture product surface.
-	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId }) : undefined;
+	const capture = opts.role ? createBackgroundCapture({ role: opts.role, runId: sessionId, sourceId: opts.chatId, foreground: opts.bypassWorkerRequestAdmission }) : undefined;
 	const requests = opts.bypassWorkerRequestAdmission ? undefined : createWorkerRequestScope(engine.streamFn, opts.abortSignal, engine.assertDispatch);
 	const assertDispatch = engine.assertDispatch;
 	const streamFn: PiEngine["streamFn"] = requests?.streamFn ?? (assertDispatch

@@ -5,7 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { startHost } from "./start.mjs";
@@ -90,7 +90,15 @@ function tool(name, description, shape, options, run) {
 }
 
 server.registerResource("lesson", uri, { mimeType }, async () => ({ contents: [{ uri, mimeType,
-  text: await readFile(here("./card.html"), "utf8"), _meta: { ui: { csp: { frameDomains: [origin] } } } }] }));
+  text: await readFile(here("./card.html"), "utf8"), _meta: { ui: { csp: { frameDomains: [origin] }, permissions: { clipboardWrite: {} } } } }] }));
+// T3 reads a large export from here when the learner saves it.
+server.registerResource("file", new ResourceTemplate("learnharness://file/{id}", { list: undefined }), {}, async (uri, { id }) => {
+  const res = await request(await connect(), "/__t3/file/" + id);
+  const chunks = [];
+  for await (const chunk of res) chunks.push(chunk);
+  if (res.statusCode !== 200) throw new Error("This file is no longer available. Save it again.");
+  return { contents: [{ uri: uri.href, mimeType: res.headers["content-type"], blob: Buffer.concat(chunks).toString("base64") }] };
+});
 
 tool("lesson_open", "Open LearnHarness in T3. Give a topic to start a new lesson, a lesson ID to resume one, or nothing for the home screen. " +
   "Call it once per conversation, then call lesson_next and keep following what it returns.",

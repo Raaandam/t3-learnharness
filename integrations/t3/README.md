@@ -29,7 +29,7 @@ Then start a **new** thread in any project and write, for example:
 npm run t3:setup -- --import
 ```
 
-This copies the lessons, knowledge graph, settings and plugins of an installed LearnHarness into the T3 version. The original stays as it is. Keys and sign-ins are not copied. If LearnHarness keeps its data somewhere else, name the folder with `--import=<folder>`.
+This copies the lessons, knowledge graph, settings and plugins of an installed LearnHarness into the T3 version. The original stays as it is. Keys and sign-ins are not copied, also not those of plugins. If LearnHarness keeps its data somewhere else, put the folder after `--import`.
 
 ### Update
 
@@ -49,9 +49,9 @@ Start a new thread afterwards. T3 remembers a server's tools and refreshes the l
 
 Everything happens in the app: questions, confidence, thinking fields, side questions, practice, the graph and the settings. The agent waits for your answers. If you stay away for about ten minutes, it ends its turn. In a card, your next answer asks T3 to continue. T3 may ask you to confirm that. In the browser panel, write "continue" in the thread.
 
-**Background work.** Research, figures, demos, PDF reading and the knowledge graph need helper agents. They start only after you tick "Background work in this lesson". The choice belongs to one lesson and one provider. LearnHarness turns it off when a helper reaches a usage limit, is cancelled, or stops responding, and when another provider opens the lesson. It never switches to another provider.
+**Background work.** Research, figures, demos, PDF reading and the knowledge graph need helper agents. They start only after you tick "Background work in this lesson". The choice belongs to one lesson and one provider. LearnHarness turns it off when a helper reaches a usage limit, is cancelled, or stops responding, and when another provider opens the lesson. It never switches to another provider. Imported notes and plugins have their own choice, which the bar shows outside a lesson.
 
-**Voice.** T3's card has no microphone, so use "Browser panel" for dictation. T3 asks for the microphone once. Choose a speech service, or the local Parakeet model, in the LearnHarness settings.
+**Voice.** The browser gives no microphone to a page inside a T3 card, so use "Browser panel" for dictation. T3 asks for the microphone once. Choose a speech service, or the local Parakeet model, in the LearnHarness settings.
 
 **Files.** The paperclip and drag and drop accept files and folders. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in its data folder.
 
@@ -61,9 +61,9 @@ Everything happens in the app: questions, confidence, thinking fields, side ques
 
 Lessons are in `integrations/t3/data/app`, in the same file format as the original app. Back up that folder to back up everything. To use another folder, set `LH_T3_DATA_DIR` in the MCP server's environment and when you run setup.
 
-The server listens on this computer only, on port 47930, and every request needs a private token. If another program uses that port, set `LH_T3_PORT` in the MCP server's environment. The server starts with the first lesson and ends a minute after the last T3 session closes.
+The server listens on this computer only, on port 47930. Your lessons, settings and agent work are only available with a private token. If another program uses that port, set `LH_T3_PORT` in the MCP server's environment. The server starts with the first lesson and ends a minute after the last T3 session, card and browser panel is closed.
 
-LearnHarness never sees your provider login. API keys in your environment are ignored. Web search uses the agent's own search, or a search service you add in the settings.
+LearnHarness never sees your provider login. API keys in your environment are ignored, and other model providers are switched off here. Keys for a search or speech service work, because you add them yourself in the settings. Web search uses the agent's own search, or a search service you add in the settings.
 
 ## Differences from the desktop app
 
@@ -78,7 +78,7 @@ LearnHarness never sees your provider login. API keys in your environment are ig
 
 - **The agent doesn't know LearnHarness.** Check Settings → Tools → MCP servers, then start a new thread.
 - **"This card is no longer connected" or "LearnHarness stopped".** Send any message in the thread, then press "Try again".
-- **The app doesn't open.** Read `integrations/t3/data/app/t3-host.log`.
+- **The app doesn't open.** Read the last lines of `integrations/t3/data/app/t3-host.log`. They also say when another program uses the port.
 - **Setup stops.** Run it again. It continues with the steps that are missing.
 
 How it works, what was tested and the state of every feature: [docs/t3-integration](../../docs/t3-integration/README.md).

@@ -9,7 +9,7 @@ import path from "node:path";
 import { PATHS, type ModelRole } from "../../config.ts";
 import type { Api, AssistantMessage, Model, SimpleStreamOptions, StreamFunction, ToolResultMessage } from "@earendil-works/pi-ai";
 import { savedWorkAvailable } from "./saved-work-consumption.ts";
-import { t3Host } from "./t3.ts";
+import { t3Host, type T3Run } from "./t3.ts";
 
 type CaptureModel = Pick<Model<Api>, "provider" | "id" | "api">;
 interface Timing {
@@ -69,12 +69,12 @@ function describeError(value: unknown, depth = 0): unknown {
 	};
 }
 
-export function createBackgroundCapture(input: { role: ModelRole; runId: string; sourceId?: string }) {
+export function createBackgroundCapture({ foreground, ...input }: T3Run) {
 	const capture = createFileCapture(input);
 	const host = t3Host();
 	if (!host) return capture;
 	// T3 has to know which run a request belongs to and when that run ends.
-	host.runOpened(input);
+	host.runOpened({ ...input, foreground });
 	const silent: NonNullable<typeof capture> = { begin() {}, payload() {}, headers() {}, reply() {}, toolResult() {}, finish() {} };
 	return { ...(capture ?? silent), finish(error?: unknown) {
 		capture?.finish(error);

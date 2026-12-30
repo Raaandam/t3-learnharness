@@ -41,7 +41,7 @@ function connectionModel(provider: string, id: string): Model<Api> | undefined {
 	if (provider === ANTIGRAVITY_PROVIDER) return antigravityAvailable() ? antigravityModel(id) : undefined;
 	return provider === "chatgpt" ? chatGPTModel(id) : nativeSubscriptionId(provider) ? nativeSubscriptionModel(provider, id) : piModels().getModel(provider, id);
 }
-function connectionProviderIds(): string[] { return [...piModels().getProviders().map((p) => p.id), ANTIGRAVITY_PROVIDER, "chatgpt", ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)]; }
+function connectionProviderIds(): string[] { return t3Host() ? [T3_PROVIDER] : [...piModels().getProviders().map((p) => p.id), ANTIGRAVITY_PROVIDER, "chatgpt", ...NATIVE_SUBSCRIPTIONS.map((p) => p.logicalId)]; }
 import { settingsStore } from "../store/settings.ts";
 import { effectiveSettings } from "./stores.ts";
 import { providerKeyPresent } from "./keys.ts";
@@ -167,6 +167,7 @@ export function catalogSlots(): SlotPins {
  *  with keyPresent read env-wins through the keys seam, fresh per call —
  *  saving a key immediately federates the provider into the picker. */
 export function catalogProviders(): CatalogProvider[] {
+	if (t3Host()) return [{ id: T3_PROVIDER, envVar: "", keyPresent: true }];
 	piModels();
 	return AUTH_PROVIDER_KEYS.map((p) => ({
 		id: p.id,
@@ -182,7 +183,6 @@ export function catalogProviders(): CatalogProvider[] {
 		...(customProviderUsable(effectiveSettings().customProvider)
 			? [{ id: CUSTOM_PROVIDER.id, envVar: CUSTOM_PROVIDER.envVar, keyPresent: customProviderAvailable() }]
 			: []),
-		...(t3Host() ? [{ id: T3_PROVIDER, envVar: "", keyPresent: true }] : []),
 	]).sort((a, b) => a.id.localeCompare(b.id));
 }
 

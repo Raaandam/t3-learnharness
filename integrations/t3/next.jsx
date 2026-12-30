@@ -8,9 +8,12 @@ let current = { href: place, visit: 0 };
 function show(href) {
   const url = new URL(href, "http://card");
   current = { href: url.pathname + url.search, visit: current.visit + 1 };
+  if (url.hash || location.hash) location.replace("#" + url.hash.slice(1)); // a link to a message in a lesson
   moved(current.href);
   for (const listener of listeners) listener();
 }
+// The build puts this in the place of window.location.pathname.
+Object.defineProperty(window.__t3, "path", { get: () => current.href.split("?")[0] });
 export const router = {
   push(href) { trail.push(current.href); show(href); },
   replace: show,

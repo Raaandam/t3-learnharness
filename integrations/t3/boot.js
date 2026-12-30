@@ -41,23 +41,48 @@ function storage(entries, save) {
 }
 const tell = data => parent.postMessage(data, "*");
 
+// Without an origin a page can only start classic workers from its own text. A plugin has a module worker.
+const NativeWorker = window.Worker;
+window.Worker = class extends NativeWorker {
+  constructor(input, options) {
+    const url = local(input);
+    if (url) super(URL.createObjectURL(new Blob(["const early = []; onmessage = event => early.push(event); import(" + JSON.stringify(url.href) +
+      ").then(() => early.forEach(event => onmessage(event)), error => setTimeout(() => { throw error; }));"], { type: "text/javascript" })));
+    else super(input, options);
+  }
+};
+
 // T3 opens links and saves files on behalf of the card.
 window.open = url => { if (/^https?:/.test(url)) tell({ learnharness: "open", url: String(url) }); return null; };
+const blobs = new Map(); // the original code removes a file's address right after it asks to save it
+const { createObjectURL, revokeObjectURL } = URL;
+URL.createObjectURL = blob => { const url = createObjectURL.call(URL, blob); blobs.set(url, blob); return url; };
+URL.revokeObjectURL = url => { blobs.delete(url); revokeObjectURL.call(URL, url); };
 async function download(link) {
-  const res = await fetch(link.href);
-  if (!res.ok) throw new Error("The file could not be read.");
-  const blob = await res.blob();
-  const listed = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(res.headers.get("content-disposition") ?? "")?.[1];
-  const name = link.download || (listed && decodeURIComponent(listed)) || "download";
+  let { download: name } = link, blob = blobs.get(link.href);
+  if (!blob) {
+    const res = await fetch(link.href);
+    if (!res.ok) throw new Error("The file could not be read.");
+    blob = await res.blob();
+    const listed = /filename\*?=(?:UTF-8'')?"?([^";]+)/i.exec(res.headers.get("content-disposition") ?? "")?.[1];
+    name ||= listed && decodeURIComponent(listed);
+  }
+  name ||= "download";
   if (blob.size < 150_000) {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     tell({ learnharness: "download", file: { type: "resource", resource: { uri: "file:///" + encodeURIComponent(name), name, mimeType: blob.type,
       blob: btoa(bytes.reduce((s, b) => s + String.fromCharCode(b), "")) } } });
   } else { // too large for a message to T3
-    const { url } = await (await fetch("/__t3/file?name=" + encodeURIComponent(name), { method: "POST", body: blob })).json();
-    tell({ learnharness: "download", file: { type: "resource_link", uri: url, name, mimeType: blob.type } });
+    const { id } = await (await fetch("/__t3/file?name=" + encodeURIComponent(name), { method: "POST", body: blob })).json();
+    tell({ learnharness: "download", file: { type: "resource_link", uri: "learnharness://file/" + id, name, mimeType: blob.type } });
   }
 }
+// A link that is not in the page sends no click event to the window.
+const nativeClick = HTMLAnchorElement.prototype.click;
+HTMLAnchorElement.prototype.click = function () {
+  if (this.isConnected || !this.hasAttribute("download")) nativeClick.call(this);
+  else void download(this);
+};
 addEventListener("click", event => {
   const link = event.target instanceof Element && event.target.closest("a[href]");
   if (!link || event.defaultPrevented) return;

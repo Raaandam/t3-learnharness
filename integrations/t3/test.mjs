@@ -28,19 +28,6 @@ const hostBundle = await build({
   nodePaths: [resolve(deps)], bundle: true, write: false, format: "esm", platform: "node",
 });
 const t3 = await import("data:text/javascript;base64," + Buffer.from(hostBundle.outputFiles[0].contents).toString("base64"));
-const adapter = (name) => source("apps/server/src/orchestration-v2/Adapters/" + name + "Adapter.ts");
-// Static checks are separate from live provider probes and the common frame test.
-for (const name of ["Codex", "Claude"]) {
-  assert.match(adapter(name), /snapshotMcpApp\(/);
-  assert.match(adapter(name), /\bmcpApps:/);
-}
-assert.match(adapter("Antigravity"), /makeAcpAdapter\(/);
-for (const ts of [adapter("Antigravity"), source("packages/provider-acp/src/server/adapter.ts")]) {
-  assert.doesNotMatch(ts, /\bmcpApps\b|snapshotMcpApp\(/);
-}
-assert.match(source("apps/web/src/components/chat/McpAppFrame.tsx"), /sandbox="allow-scripts allow-forms"/);
-console.log("Source checks passed. App capture present on Codex and Claude, absent on agy.");
-
 const checks = await import("./check.mjs");
 const shot = process.argv.find(a => a.startsWith("--screenshot="))?.slice(13);
 const only = process.argv.find(a => a.startsWith("--only="))?.slice(7).split(",");

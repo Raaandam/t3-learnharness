@@ -5,7 +5,6 @@ LearnHarness runs in a T3 conversation with its original server code, prompts, s
 - [Install and use](../../integrations/t3/README.md)
 - [Features, providers and terms](parity.md)
 - [Tests and evidence](verification.md)
-- [Index of the original source](source-inventory.md)
 
 Based on LearnHarness `3b2eedf2`. T3 behavior was read from its source at [`ebfba787`](https://github.com/pingdotgg/t3code/tree/ebfba7879195ab4d3e75bec0995c851ce61c3e08) and then tested in the installed app. Last reviewed 31 December 2026.
 
@@ -78,15 +77,17 @@ LearnHarness keeps every decision it makes today: which role is active, which to
 
 ### Changes to original files
 
-Seven files, 84 added lines and 4 removed. None of them does anything unless the T3 server is running.
+Twelve files with this version's two lines in the main README: 102 added lines and 11 removed. None of them changes the normal app.
 
 | File | Change |
 |---|---|
 | `src/agent/t3.ts` (new) | The "T3 agent" provider |
-| `src/agent/models.ts` | Registers that provider |
-| `src/agent/background-capture.ts` | Tells the relay when a background run starts and ends |
+| `src/agent/models.ts` | Registers that provider and sends every model request to it, whatever a saved setting names |
+| `src/agent/background-capture.ts`, `src/agent/subagents/pi-run.ts`, `src/server/compaction.ts` | Tell the relay when a background run starts and ends, which lesson it belongs to, and whether the lesson waits for it |
+| `src/agent/tools/fs-shared.ts` | Keeps the lesson's file tools away from the local server's token |
+| `components/settings/keys-section.tsx` | Hides the model providers in T3 |
 | `src/agent/side-chat.ts` | Gives a side question its own ID, so its helper never shares the lesson agent's context |
-| `src/server/model-catalog.ts`, `src/server/pricing.ts` | List the provider and show no price for it |
+| `src/server/model-catalog.ts`, `src/server/pricing.ts` | Offer only this provider and show no price for it |
 | `package.json` | `t3:setup` and `t3:build` |
 
 ### Follow upstream
@@ -106,7 +107,7 @@ Nothing here needs a change to T3. The third column names the smallest T3 change
 | Limit in T3 | Solution used | Smallest T3 change | Alternatives not chosen |
 |---|---|---|---|
 | Antigravity conversations show no MCP cards | T3's own browser panel, opened by the agent with `preview_open` | Card capture in the ACP adapter | Text-only lessons lose the controls. T3's HTML renders can't reach a local server. |
-| The card has no microphone | "Browser panel" button. The panel may use the microphone. | A microphone permission for cards | A separate recorder program |
+| A card is a page without a web origin, and the browser refuses such a page the microphone. T3's own microphone permission for cards doesn't change that. | "Browser panel" button. The panel may use the microphone. | A web origin of its own for each card | A separate recorder program |
 | The browser panel can't send a message to the thread | The bar asks the learner to write "continue" after a long break | A message bridge for panel pages | Starting a turn through T3's command line needs wide access to all threads |
 | An agent can't be woken without a message | The agent keeps waiting in `lesson_next` for about ten minutes, then the card asks T3 to continue | A server-started turn, with permission | A separate agent process would duplicate the loop and the login |
 | T3 ends every process a session started | `start.mjs` starts the shared server through WMI on Windows and `systemd-run` on Linux | None needed | One server per session can't share jobs or lessons safely |

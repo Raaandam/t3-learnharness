@@ -27,7 +27,7 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 |---|---|---|
 | Teaching method, all prompts, prompt settings | Original | The composed prompt goes to the agent word for word |
 | Diagnostic probing and recall | Original | |
-| Assessment, handoff to a fresh teacher | Original | |
+| Assessment, handoff from prober to teacher | Original | The teacher gets its own prompt, tools and history. The T3 agent also still knows the probing, because it is the same conversation. |
 | Dependency plan, plan view, progress | Original | |
 | Explanations, predictions, checks, repair of misconceptions | Original | |
 | Question cards, free answers, several open questions, dismissal | Original | |
@@ -59,8 +59,8 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | PDF reading, page pictures, crops | Original | |
 | Images in questions and answers | Original | |
 | Attach files and folders | Adapted | The lesson uses a copy, because T3 gives pages no file paths |
-| Dictation, speech services, local Parakeet | Adapted | In the browser panel, because T3's card has no microphone |
-| Up to eight helpers at a time, queue, cancel | Original | T3's own limits for subagents apply too |
+| Dictation, speech services, local Parakeet | Adapted | In the browser panel, because the browser gives a T3 card no microphone |
+| Up to eight helpers at a time, queue, cancel | Original | The number is the original setting. T3's own limits for subagents apply too |
 
 ### App
 
@@ -72,7 +72,7 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | Open the plugins folder, downloads, external links | Adapted | Through the local server or T3 |
 | Model choice for each role | Adapted | The T3 thread's model does all roles. Choose it in T3. |
 | Cost meter | Adapted | T3 agents have no price per request, so no cost is shown |
-| API keys and other model providers | Left out on purpose | The goal is to use the T3 subscription only. The normal app still has them. |
+| API keys and other model providers | Left out on purpose | The goal is to use the T3 subscription only. The settings don't show them, the server refuses them, and a saved choice still goes to the T3 agent. The normal app has them. |
 | App updater, system menus, tray | Not possible in T3 | They belong to the desktop program. `git pull` and `npm run t3:setup` update this version. |
 
 ## Sign-in and provider terms

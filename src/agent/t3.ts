@@ -5,13 +5,15 @@ import type { ModelRole } from "../../config.ts";
  * a model API: every request is handed to `stream`, which waits for the
  * agent's reply. Nothing here is active unless the T3 server installs a host. */
 export const T3_PROVIDER = "t3";
+export const T3_MODEL = "agent";
 
-/** One background run: a worker, a side question or a compaction. Runs
- * without a sourceId are operational work for the current conversation. */
+/** One background run: a worker, a side question or a compaction. The
+ * lesson can't continue without a foreground run, such as a compaction. */
 export interface T3Run {
 	role: ModelRole;
 	runId: string;
 	sourceId?: string;
+	foreground?: boolean;
 }
 
 export interface T3Host {
@@ -38,7 +40,7 @@ export function createT3Provider(host: T3Host): Provider {
 		name: "T3 Code",
 		auth: { apiKey: { name: "T3 Code agent", resolve: async () => ({ auth: {}, source: "T3 Code" }) } },
 		models: [{
-			id: "agent",
+			id: T3_MODEL,
 			name: "T3 agent",
 			api: "t3-agent",
 			provider: T3_PROVIDER,

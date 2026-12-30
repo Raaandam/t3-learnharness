@@ -24,7 +24,7 @@ These runs also found problems that the offline checks had missed. All are fixed
 - T3 runs a server in the thread's project folder, and the original session search looked for its files there. The server now always runs in the LearnHarness folder, and the checks start it from another folder.
 - Codex and Claude Code read only the structured part of a tool result, which lacked the next step.
 - Antigravity's ready-made subagent gets no MCP tools. The agent found the right way itself, and the instructions now say it.
-- Antigravity moves results above 10,240 bytes to a file. Each agent now gets pages that fit.
+- Antigravity moves results above 10,240 bytes to a file. Each agent now gets pages that fit, measured in bytes, so this also holds for other scripts than Latin.
 
 ## Clean installs
 
@@ -43,13 +43,14 @@ They use T3's own card code and its sandbox in headless Chrome, with scripted ag
 
 | Check | What it proves |
 |---|---|
-| `checkLesson` | Card, original question controls, grading, refused tools, side question without spoilers, dismissal, pictures, PDF, attachments, export, wake-up, resume |
+| `checkLesson` | Card, original question controls, grading, refused tools, side question without spoilers, dismissal, pictures, attachments, small and large exports, wake-up, resume |
 | `checkPanel` | One-time link, reload, answers, restart of a T3 session, dictation with a microphone and a transcription server |
 | `checkBackground` | Permission per lesson, original worker, delivery to the teacher, usage limit, change of provider |
-| `checkArtifacts` | Figure and demo workers, forced visual check, demo test in a browser |
+| `checkArtifacts` | Figure, demo and PDF workers, forced visual check, demo test in a browser, text and pictures of PDF pages |
+| `checkRelay` | History summaries reach their own lesson, waiting jobs don't block others, the limit for helpers, stopping a helper while its tool runs, pages that fit in any language |
 | `checkGraph` | Notes import, extraction, separate review, practice from the graph, lesson evidence |
-| `checkSettings` | Keys in the environment stay unused, prompt settings, five plugins, settings screen |
-| `regression.mjs` | 427 upstream tests of the areas this version touches |
+| `checkSettings` | Keys in the environment and other providers stay unused, prompt settings, five plugins, a TikZ drawing, "Add to Notes" in a lesson, settings screen |
+| `regression.mjs` | 525 upstream tests of the areas this version touches |
 
 ## Run the tests
 

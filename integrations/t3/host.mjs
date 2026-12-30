@@ -1,10 +1,10 @@
 // Runs the original LearnHarness server code and pages on this PC for the T3 lesson card.
-// server.mjs starts it when a T3 session needs it. It ends when the last session leaves.
+// server.mjs starts it when a T3 session needs it. It ends a minute after the last session, card and panel closed.
 import http from "node:http";
 import path from "node:path";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { spawn } from "node:child_process";
-import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createWriteStream, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { glob, mkdir, readFile } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { Readable } from "node:stream";
@@ -38,7 +38,7 @@ const server = http.createServer((req, res) => void started.then(() => handle(re
 }));
 server.requestTimeout = 0;
 await new Promise(resolve => server.once("error", error => {
-  if (error.code !== "EADDRINUSE") console.error(error);
+  console.error(error.code === "EADDRINUSE" ? "Port " + port + " is in use. If that isn't another LearnHarness, set LH_T3_PORT to a free port." : error);
   process.exit(error.code === "EADDRINUSE" ? 0 : 1);
 }).listen(port, "127.0.0.1", resolve));
 
@@ -48,14 +48,15 @@ let token;
 try { ({ token } = JSON.parse(readFileSync(hostFile, "utf8"))); } catch { /* first start */ }
 if (!/^[0-9a-f]{64}$/.test(token)) token = randomBytes(32).toString("hex");
 register({ tsconfig: path.join(root, "tsconfig.json") });
-const { installT3Host, T3_PROVIDER } = await import("../../src/agent/t3.ts");
+const { installT3Host, T3_MODEL, T3_PROVIDER } = await import("../../src/agent/t3.ts");
 let lh;
 const relay = new Relay({ file: path.join(dataDir, "t3-background.json"),
   titleOf: key => lh.getChat(key)?.title ?? "a deleted lesson",
+  limit: () => lh.effectiveSettings().agent.workerRequestConcurrency,
   ...(process.env.LH_T3_IDLE_MS ? { idleMs: Number(process.env.LH_T3_IDLE_MS) } : {}) });
 installT3Host(relay);
 lh = await import("../../src/server/index.ts");
-const { slotsConfigured } = await import("../../src/core/index.ts");
+const { configureWorkerRequestAdmission } = await import("../../src/agent/worker-request-admission.ts");
 const { initializePlugins } = await import("../../src/server/plugins.ts");
 const { headlessOverride, realHeadless, resolveChromeExecutablePath, runDemoOnPage } = await import("../../src/agent/subagents/headless.ts");
 
@@ -69,10 +70,12 @@ headlessOverride.current = { ...realHeadless,
     try { return await runDemoOnPage(await browser.newPage(), html, options); } finally { await browser.close(); }
   } };
 
+// The relay applies this setting. Here a job that waits for permission would use up a place.
+configureWorkerRequestAdmission(() => Number.MAX_SAFE_INTEGER);
 const settings = lh.readSettingsRecord();
-if (!slotsConfigured(settings?.models)) {
-  const slot = { model: { provider: T3_PROVIDER, id: "agent" } };
-  lh.writeSettingsRecord({ version: 1, ...settings, models: { strong: slot, cheap: slot, vision: slot, ...settings?.models } });
+if (["strong", "cheap", "vision"].some(slot => settings?.models?.[slot]?.model?.provider !== T3_PROVIDER)) {
+  const slot = { model: { provider: T3_PROVIDER, id: T3_MODEL } };
+  lh.writeSettingsRecord({ version: 1, ...settings, models: { strong: slot, cheap: slot, vision: slot } });
 }
 await initializePlugins().catch(error => console.error("Plugins failed to start:", error));
 const { pages, isNotFound } = await import(pathToFileURL(path.join(dist, "pages.mjs")).href);
@@ -105,7 +108,7 @@ const page = router(Object.entries(pages));
 const attachments = path.join(dataDir, "t3-files");
 const storageFile = path.join(dataDir, "t3-browser.json");
 let storage = {};
-try { storage = JSON.parse(readFileSync(storageFile, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
+try { storage = JSON.parse(readFileSync(storageFile, "utf8")); } catch { /* only window sizes and open tabs */ }
 const tickets = new Map(); // one download each
 const links = new Map(); // one panel each
 
@@ -114,7 +117,9 @@ const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/htm
 // The card has no origin of its own, so every request is cross-origin. The token is what protects them.
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*",
   "access-control-expose-headers": "*", "access-control-max-age": "600", "x-content-type-options": "nosniff" };
-const authorized = given => typeof given === "string" && given.length === token.length && timingSafeEqual(Buffer.from(given), Buffer.from(token));
+const authorized = given => /^[0-9a-f]{64}$/.test(given) && timingSafeEqual(Buffer.from(given), Buffer.from(token));
+// Ways to connect another provider. T3's agents do the work here.
+const BLOCKED = /^\/api\/(subscriptions|claude-code|antigravity|custom-provider|settings\/(claudeCode|antigravity))(\/|$)/;
 const bodyOf = async req => {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
@@ -166,6 +171,7 @@ async function renderPage(res, href) {
 }
 
 async function callApi(req, res, url, client) {
+  if (BLOCKED.test(url.pathname)) return sendJson(res, { error: "In T3 Code, LearnHarness only uses your T3 agent." }, 403);
   const found = api(url.pathname);
   const handler = found && (await import(found.value))[req.method];
   if (!handler) { res.writeHead(found ? 405 : 404, cors); return res.end(); }
@@ -175,9 +181,9 @@ async function callApi(req, res, url, client) {
   let body;
   if (!["GET", "HEAD"].includes(req.method)) {
     let key = /chat_[a-z0-9]+_[a-f0-9]{8}/.exec(url.pathname)?.[0];
-    if (url.pathname === "/api/chat") {
+    if (req.headers["content-type"]?.startsWith("application/json")) {
       body = await bodyOf(req);
-      try { key = JSON.parse(body).chatId; } catch { /* the route reports it */ }
+      try { key ??= JSON.parse(body).chatId; } catch { /* the route reports it */ }
     } else body = Readable.toWeb(req);
     if (client) relay.own(client, key);
   }
@@ -223,8 +229,16 @@ async function lessonFor({ topic, mode, lesson }) {
   return { path: "/chat/" + id + "?prompt=" + encodeURIComponent(topic), title, lesson: id };
 }
 
-let sessions = 0;
+let users = 0; // T3 sessions and open cards and panels
 let exit = setTimeout(() => process.exit(0), EXIT_AFTER);
+function stayFor(res, leave) {
+  users++;
+  clearTimeout(exit);
+  res.on("close", () => {
+    leave();
+    if (!--users) exit = setTimeout(() => process.exit(0), EXIT_AFTER);
+  });
+}
 
 async function handle(req, res) {
   // A page on another site could point its own name at this PC.
@@ -273,16 +287,9 @@ async function handle(req, res) {
   }
   switch (pathname) {
     case "/__t3/session": { // open for as long as the T3 session runs
-      const leave = relay.connect(client, url.searchParams.get("name"));
-      sessions++;
-      clearTimeout(exit);
+      stayFor(res, relay.connect(client, url.searchParams.get("name")));
       res.writeHead(200, { "content-type": "text/plain" });
-      res.write("ready\n");
-      res.on("close", () => {
-        leave();
-        if (!--sessions) exit = setTimeout(() => process.exit(0), EXIT_AFTER);
-      });
-      return;
+      return res.write("ready\n");
     }
     case "/__t3/boot": return sendJson(res, { ...lh.readThemeBoot(), storage, files: { dir: attachments, separator: path.sep } });
     case "/__t3/attach": {
@@ -302,7 +309,8 @@ async function handle(req, res) {
     case "/__t3/storage": {
       const { key, value } = await jsonOf(req);
       if (value === null) delete storage[key]; else storage[key] = String(value);
-      writeFileSync(storageFile, JSON.stringify(storage));
+      writeFileSync(storageFile + ".tmp", JSON.stringify(storage));
+      renameSync(storageFile + ".tmp", storageFile);
       return sendJson(res, {});
     }
     case "/__t3/background": {
@@ -312,21 +320,21 @@ async function handle(req, res) {
     }
     case "/__t3/to-panel": {
       const { path } = await jsonOf(req);
-      relay.note(client, "The learner wants LearnHarness in T3's browser panel. Open " + panelLink(client, path) + " with T3's preview_open tool, then call lesson_next.");
+      relay.note(client, "Your reply was saved. The learner wants LearnHarness in T3's browser panel. Open " + panelLink(client, path) + " with T3's preview_open tool, then call lesson_next.");
       return sendJson(res, {});
     }
     case "/__t3/file": {
       const id = randomUUID();
       tickets.set(id, { data: await bodyOf(req), name: url.searchParams.get("name") || "download", type: req.headers["content-type"] ?? "application/octet-stream" });
-      setTimeout(() => tickets.delete(id), 120_000).unref();
-      return sendJson(res, { url: origin + "/__t3/file/" + id });
+      setTimeout(() => tickets.delete(id), 10 * 60_000).unref(); // T3 asks the learner first
+      return sendJson(res, { id });
     }
     case "/__t3/status": {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", ...cors });
       let queued = false;
       const send = () => { queued = false; res.write("data: " + JSON.stringify(relay.status(client)) + "\n\n"); };
       const off = relay.subscribe(() => { if (!queued) { queued = true; setImmediate(send); } });
-      res.on("close", off);
+      stayFor(res, off);
       return send();
     }
     default: return sendJson(res, { error: "Not found" }, 404);

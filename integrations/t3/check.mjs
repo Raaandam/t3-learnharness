@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import puppeteer from "puppeteer-core";
+import { Relay } from "./relay.mjs";
 
 export const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 export async function until(check, what, ms = 15_000) {
@@ -133,7 +134,10 @@ export async function openCard(t3, browser, session, launch) {
       return session.mcp.callTool(params);
     },
     onSizeChanged() {}, openLink: async url => { events.links.push(url); }, sendMessage: async text => { events.messages.push(text); },
-    downloadFile: async files => { events.files.push(...files); }, requestDisplayMode: async next => { events.modes.push(next); return mode = next; },
+    downloadFile: async files => { // a linked file is read through MCP, as T3 does
+      for (const file of files) events.files.push(file._tag === "embedded" ? file
+        : { ...file, bytes: Buffer.from((await session.mcp.readResource({ uri: file.uri })).contents[0].blob, "base64") });
+    }, requestDisplayMode: async next => { events.modes.push(next); return mode = next; },
   });
   host.setToolCall({ arguments: {}, result: launch.raw });
   await page.exposeFunction("relay", message => host.receive(message));
@@ -259,6 +263,10 @@ export async function checkLesson(t3, chrome, shot) {
       const [file] = await until(() => card.events.files.length && card.events.files, "the export in T3");
       assert.match(file.name, /\.md$/);
       assert.match(Buffer.from(file.bytes).toString(), /area/i);
+      // The original helper removes the address right after the click. This file is too large for a message.
+      await card.frame.evaluate(() => { const url = URL.createObjectURL(new Blob(["é".repeat(200_000)])); const a = document.createElement("a"); a.href = url; a.download = "big.txt"; a.click(); URL.revokeObjectURL(url); });
+      const big = await until(() => card.events.files[1], "the large file in T3");
+      assert.deepEqual([big.name, Buffer.from(big.bytes).toString().length], ["big.txt", 200_000]);
       const outer = card.frame.parentFrame();
       await outer.evaluate(() => [...document.querySelectorAll("#bar button")].at(-1).click());
       await until(() => card.events.modes.includes("fullscreen"), "full screen");
@@ -394,6 +402,62 @@ async function lessonWith(agent, topic) {
   assert.match(turn.text, /RESULT OF plan_init/);
   return { lesson, turn };
 }
+/** The relay alone: what several threads, slow tools and long texts do to it. */
+export async function checkRelay() {
+  const file = path.join(tmpdir(), "learnharness-" + randomUUID() + ".json");
+  const relay = new Relay({ file, titleOf: key => key, limit: () => 1 });
+  const ask = (sessionId, text = "Hi", tools = [{ name: "work", description: "", parameters: {} }]) =>
+    relay.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [{ role: "system", content: "", toolsAdded: tools }, { role: "user", content: text }] }, { sessionId }).result();
+  const next = (client, job) => relay.next(client, { job, wait: 50 });
+  const [one, two] = ["chat_one", "chat_two"];
+  relay.connect("a", "codex-mcp-client");
+  relay.connect("b", "antigravity");
+  relay.own("a", one);
+  relay.own("b", two);
+
+  // A history summary goes to its own lesson's thread, needs no permission and gets no advice about web searches.
+  relay.runOpened({ role: "researcher", runId: "summary", sourceId: one, foreground: true });
+  void ask("summary");
+  assert(!(await next("b")).workers);
+  assert.equal((await next("a")).workers[0].kind, "history summary");
+  assert.doesNotMatch((await next("a", "summary")).text, /web_search/);
+  relay.runClosed({ runId: "summary" });
+
+  // Jobs that wait for permission take no place. The limit counts the ones that run.
+  for (const [runId, sourceId] of [["r1", one], ["r2", two], ["r3", two]]) { relay.runOpened({ role: "researcher", runId, sourceId }); ask(runId).catch(() => {}); }
+  relay.automate("b", two, true);
+  assert.deepEqual((await next("b")).workers.map(w => w.job), ["r2"]);
+  assert(!(await next("b")).workers);
+  relay.runClosed({ runId: "r2" });
+  assert.deepEqual((await next("b")).workers.map(w => w.job), ["r3"]);
+
+  // Turning background work off also stops a worker whose tool is still running.
+  const work = await next("b", "r3");
+  const waiting = relay.reply("b", { request: work.request, calls: [{ tool: "work", input: {} }], wait: 5000 });
+  relay.automate("b", two, false);
+  assert((await waiting).done);
+  const failed = message => assert.equal(message.stopReason, "error");
+  failed(await ask("r3"));
+  relay.automate("b", two, true);
+  failed(await ask("r3"));
+  // A review never waits for permission, because other lessons wait for it.
+  relay.runOpened({ role: "auditor", runId: "review", sourceId: one });
+  failed(await ask("review"));
+
+  // Every page fits what an agent can read, in every language.
+  const long = "面積は辺の二乗に比例する。😀".repeat(3000);
+  void ask(two, long);
+  let page = await next("b"), text = "";
+  for (let more; ; page = relay.read("b", page.request, Number(more[1]))) {
+    assert(Buffer.byteLength(JSON.stringify({ request: page.request, kind: "main" }) + page.text) < 10_240);
+    more = /\n\n\[Incomplete\. .* offset (\d+) before you reply\.\]$/.exec(page.text);
+    text += page.text.slice(0, more?.index);
+    if (!more) break;
+  }
+  assert(text.includes(long));
+  await rm(file, { force: true });
+  console.log("Relay: summaries, limits, stopping and pages passed.");
+}
 async function allow(session, key, on = true) { return session.api("/__t3/background", { method: "POST", body: { key, on } }); }
 
 export async function checkBackground() {
@@ -446,9 +510,10 @@ export async function checkArtifacts() {
     const agent = await start("claude-code");
     let { lesson, turn } = await lessonWith(agent, "Area");
     await allow(agent, lesson);
-    turn = await agent.say(turn, [{ tool: "visual", input: { brief: "A square" } }, { tool: "demo", input: { title: "Area", brief: "One slider" } }]);
-    await agent.reply(turn.request, undefined, "Two instruments are on their way.");
-    const figure = await agent.job("visualMaker"), instrument = await agent.job("demoBuilder");
+    turn = await agent.say(turn, [{ tool: "visual", input: { brief: "A square" } }, { tool: "demo", input: { title: "Area", brief: "One slider" } },
+      { tool: "pdf", input: { path: fileURLToPath(new URL("../../tests/fixtures/sample-3page.pdf", import.meta.url)), question: "What is on page 2?" } }]);
+    await agent.reply(turn.request, undefined, "Two instruments and a reading are on their way.");
+    const figure = await agent.job("visualMaker"), instrument = await agent.job("demoBuilder"), reading = await agent.job("pdfReader");
     await Promise.all([(async () => {
       let work = await agent.next({ job: figure });
       work = await agent.next({ request: work.request, calls: [{ tool: "write_svg", input: { svg } }] }, "lesson_reply");
@@ -462,16 +527,22 @@ export async function checkArtifacts() {
       await use("write_demo", { html: demo });
       assert.match(await use("run_demo", { probe: "out.textContent" }), /PASSED[\s\S]*Area/);
       assert.match((await agent.reply(work.request, undefined, "Drag the slider.")).text, /job is complete/);
+    })(), (async () => {
+      let work = await agent.next({ job: reading });
+      work = await agent.next({ request: work.request, calls: [{ tool: "pdf_extract", input: { pages: "2" } }, { tool: "pdf_render", input: { pages: "2" } }], job: reading }, "lesson_reply");
+      assert.match(work.text, /RESULT OF pdf_extract:\n[\s\S]*\w{4}[\s\S]*RESULT OF pdf_render:/);
+      assert.equal(work.images.length, 1);
+      assert.match((await agent.reply(work.request, undefined, "Page two was read (p. 2).")).text, /job is complete/);
     })()]);
     const seen = [];
-    while (!/A plain square/.test(seen.join()) || !/Drag the slider/.test(seen.join())) {
+    while (!["A plain square", "Drag the slider", "Page two was read"].every(text => seen.join().includes(text))) {
       turn = await agent.main();
       seen.push(turn.text);
       await agent.reply(turn.request, undefined, "Here it is.");
     }
     const jobs = (await agent.api("/api/chats/" + lesson)).messages;
     assert.match(JSON.stringify(jobs), /demo/);
-    console.log("Figures and demos: original workers, forced review, browser test and delivery passed.");
+    console.log("Figures, demos and PDF: original workers, forced review, browser test, page pictures and delivery passed.");
   });
 }
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"><rect width="200" height="120" fill="white"/><rect x="40" y="20" width="80" height="80" fill="none" stroke="black"/></svg>';
@@ -549,14 +620,19 @@ export async function checkSettings(t3, chrome) {
     assert(!JSON.stringify([statuses, keys]).includes('"source":"env"'));
     const models = await agent.api("/api/models");
     assert.deepEqual(models.models.map(m => [m.provider, m.id, m.cost]), [["t3", "agent", null]]);
+    assert.deepEqual(models.providers.map(p => p.id), ["t3"]);
+    for (const route of ["subscriptions", "custom-provider", "claude-code", "antigravity"]) await assert.rejects(agent.api("/api/" + route), / 403 /);
 
     // The original settings change what the agent is told.
     const segment = "prober/10-probe-doctrine.md";
     await agent.api("/api/settings/prompts/" + segment, { method: "PUT", body: { text: "OVERRIDE: speak like a carpenter." } });
     await agent.api("/api/settings/agent", { method: "PUT", body: { prompts: { [segment]: true } } });
     const { path: place } = (await agent.call("lesson_open", { topic: "Area" })).raw.structuredContent;
-    void say(agent, /chat_\w+/.exec(place)[0], { type: "text", text: "Area" });
-    assert.match((await agent.next()).text, /OVERRIDE: speak like a carpenter\./);
+    const lesson = /chat_\w+/.exec(place)[0];
+    void say(agent, lesson, { type: "text", text: "Area" });
+    const turn = await agent.next();
+    assert.match(turn.text, /OVERRIDE: speak like a carpenter\./);
+    await agent.reply(turn.request, undefined, "Measure twice.");
 
     // All five plugins start, and one opens inside the card.
     const { plugins } = await agent.api("/api/plugins");
@@ -572,7 +648,27 @@ export async function checkSettings(t3, chrome) {
       await card.has("Flashcards");
       await card.page.keyboard.press("Escape");
       assert.deepEqual(card.events.errors, []);
+
+      // A plugin's worker runs in the card, which has no origin.
+      const { id, revision } = (await agent.api("/api/plugins")).plugins.find(p => p.id === "rich-code-blocks");
+      const drawn = await card.frame.evaluate((base, query) => new Promise(resolve => {
+        const worker = new Worker(new URL(base + "tex-worker.js" + query, location.href), { type: "module" });
+        worker.onmessage = ({ data }) => resolve(data);
+        worker.onerror = event => resolve({ error: "The worker did not start. " + event.message });
+        worker.postMessage({ id: 1, source: "\\begin{tikzpicture}\\draw (0,0) -- (1,1);\\end{tikzpicture}", resourcesUrl: new URL(base + "tex/", location.href).href });
+      }), "/api/plugins/" + id + "/assets/assets/", "?revision=" + revision);
+      assert.match(drawn.svg ?? drawn.error, /^<svg/);
+
+      // A plugin action that needs to know which lesson is open.
+      const inLesson = await openCard(t3, browser, agent, await agent.call("lesson_open", { lesson }));
+      await inLesson.has("Measure twice.");
+      const prose = await until(() => inLesson.frame.evaluateHandle(() => [...document.querySelectorAll("p")].find(e => e.textContent.trim() === "Measure twice.")).then(h => h.asElement()), "the reply");
+      await prose.click({ count: 3 });
+      await inLesson.press("Add to Notes");
+      await inLesson.press("Notes", "button[aria-label*=otes]");
+      await until(() => inLesson.frame.evaluate(() => [...document.querySelectorAll("[contenteditable=true], textarea")].some(e => (e.value ?? e.innerText).includes("Measure twice."))), "the note");
+      assert.deepEqual(inLesson.events.errors, []);
     } finally { await browser.close(); }
-    console.log("Settings: blocked keys, prompt override, five plugins and the settings screen passed.");
+    console.log("Settings: blocked keys and providers, prompt override, five plugins, their worker and their actions passed.");
   });
 }

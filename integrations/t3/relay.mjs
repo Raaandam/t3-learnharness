@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createFauxCore, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 
-// How much an agent gets at once. Antigravity moves anything above 10,240 bytes to a file.
+// Bytes an agent gets at once. Antigravity moves anything above 10,240 bytes to a file.
 const pageOf = name => /codex|claude/i.test(name) ? 30_000 : 9000;
 const BETWEEN = 8000; // time an agent may take to call lesson_next again
 const MINUTE = 60_000;
@@ -26,6 +26,7 @@ const GUIDE = {
 const RESEARCH = "If web_search reports a missing search key, use your own built-in web search for that query and web_fetch for the pages.";
 const COMPLETE = "The job is complete. End your task and reply DONE.";
 
+const encoder = new TextEncoder();
 const stopped = () => Object.assign(new Error("Stopped."), { name: "AbortError" });
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("base64");
 const blocksOf = content => typeof content === "string" ? [{ type: "text", text: content }] : content ?? [];
@@ -71,12 +72,13 @@ export class Relay {
   #lanes = new Map(); // one conversation with one agent
   #automation = {};
   #listeners = new Set();
-  #timer;
+  #timer; #limit;
 
-  /** file keeps the learner's choices about background work. */
-  constructor({ file, titleOf, silentMs = 10 * MINUTE, idleMs = 10 * MINUTE }) {
+  /** file keeps the learner's choices about background work. limit is how many workers may run at once. */
+  constructor({ file, titleOf, limit = () => 8, silentMs = 10 * MINUTE, idleMs = 10 * MINUTE }) {
     this.#file = file;
     this.#titleOf = titleOf;
+    this.#limit = limit;
     this.#silent = silentMs;
     this.#idle = idleMs;
     try { this.#automation = JSON.parse(readFileSync(file, "utf8")); } catch (error) { if (error.code !== "ENOENT") throw error; }
@@ -105,9 +107,12 @@ export class Relay {
       key: lesson ?? (/^chat_/.test(run?.sourceId ?? "") ? run.sourceId : run?.sourceId ? "notes" : "plugins"),
       kind: lesson ? "main" : run?.role === "sideQuestion" ? "side" : "worker",
       // The learner asked for these, or the lesson can't continue without them, as with a history summary.
-      foreground: !!lesson || run?.role === "sideQuestion" || !!run && !run.sourceId, seen: [], touched: Date.now() });
+      foreground: !!lesson || run?.role === "sideQuestion" || !!run?.foreground, seen: [], touched: Date.now() });
+    // A review holds a lock that every other lesson's graph work waits for, so it never waits for permission.
+    const refused = lane.stopped ?? (lane.role === "auditor" && !this.#allowed(lane) ? "Background work is off." : undefined);
     return new Promise((resolve, reject) => {
       if (options?.signal?.aborted) return reject(stopped());
+      if (refused) return reject(new Error(refused));
       const request = { id: randomUUID(), messages, taken: false };
       const settle = finish => value => {
         if (lane.request === request) lane.request = undefined;
@@ -183,7 +188,7 @@ export class Relay {
       return lane.request ? this.#deliver(client, lane) : this.#follow(client, lane, wait, signal);
     }
     const agent = this.#agent(client);
-    if (full) for (const lane of this.#lanes.values()) if (lane.kind === "main") lane.seen = [];
+    if (full) for (const lane of this.#lanes.values()) if (lane.kind === "main" && this.#clientOf(lane) === client) lane.seen = [];
     this.#state(agent, "listening");
     let result;
     try {
@@ -191,7 +196,7 @@ export class Relay {
       if (result) return result;
       agent.idleSince ??= Date.now();
       if (Date.now() - agent.idleSince < this.#idle)
-        return result = { text: "The learner has not answered yet. Call lesson_next again now." };
+        return result = { text: "The learner has not answered yet. Call lesson_next again now. A later result says when to end your turn." };
       return { text: "The learner is away. End your turn without a message. Their next answer will start a new turn." };
     } finally {
       if (result?.request || result?.workers) agent.idleSince = undefined;
@@ -246,10 +251,11 @@ export class Relay {
       return { text: note.text };
     }
     const mine = [...this.#lanes.values()].filter(l => l.request && this.#clientOf(l) === client);
-    const jobs = mine.filter(l => l.kind !== "main" && !l.issued && this.#allowed(l));
+    let free = this.#limit() - [...this.#lanes.values()].filter(l => l.issued && !l.foreground).length;
+    const jobs = mine.filter(l => l.kind !== "main" && !l.issued && this.#allowed(l) && (l.foreground || free-- > 0));
     if (jobs.length) {
       for (const lane of jobs) Object.assign(lane, { issued: true, client, touched: Date.now() });
-      return { workers: jobs.map(({ id, role, kind }) => ({ job: id, kind: kind === "side" ? "side question" : role ?? "plugin",
+      return { workers: jobs.map(({ id, role, kind, foreground }) => ({ job: id, kind: kind === "side" ? "side question" : foreground ? "history summary" : role ?? "plugin",
         prompt: "You are a LearnHarness helper. Call the LearnHarness MCP tool lesson_next with job " + id +
           ". Follow what it returns and answer with lesson_reply until a result says the job is complete. Then reply DONE. " +
           "If a call says to end the task, reply with that message." })) };
@@ -260,7 +266,7 @@ export class Relay {
 
   /** Wait for what the original loop says after a helper's reply. */
   async #follow(client, lane, wait, signal) {
-    const done = () => lane.closed ? { done: true, text: COMPLETE } : lane.request && this.#deliver(client, lane);
+    const done = () => lane.closed || lane.stopped ? { done: true, text: COMPLETE } : lane.request && this.#deliver(client, lane);
     // Runs LearnHarness doesn't announce, such as plugin requests, end with a reply that calls no tool.
     const brief = !lane.known && lane.ended;
     const result = await this.#until(done, brief ? Math.min(wait, 3000) : wait, signal);
@@ -280,7 +286,7 @@ export class Relay {
     if (common && fresh[0]?.role === "assistant" && hash(fresh[0].content) === lane.own) fresh.shift();
     const images = [];
     lane.output = [
-      ...(common ? [] : [GUIDE[lane.kind], ...(lane.role === "researcher" ? [RESEARCH] : [])]),
+      ...(common ? [] : [GUIDE[lane.kind], ...(lane.role === "researcher" && !lane.foreground ? [RESEARCH] : [])]),
       ...(common && common < lane.seen.length ? ["LearnHarness replaced part of the earlier history. What follows takes its place."] : []),
       ...fresh.map(m => describe(m, images)),
     ].join("\n\n");
@@ -290,7 +296,8 @@ export class Relay {
     return { request: request.id, kind: lane.kind, text: this.#page(client, lane, 0), images };
   }
   #page(client, lane, offset) {
-    const end = offset + pageOf(this.#clients.get(client)?.name);
+    // Offsets count characters. encodeInto stops before a character that doesn't fit.
+    const end = offset + encoder.encodeInto(lane.output.slice(offset), new Uint8Array(pageOf(this.#clients.get(client)?.name))).read;
     // Some agents keep only the end of a long result, so the ID comes again here.
     return lane.output.slice(offset, end) + (end < lane.output.length
       ? "\n\n[Incomplete. Call lesson_read with request " + lane.request.id + " and offset " + end + " before you reply.]"
@@ -301,7 +308,7 @@ export class Relay {
     const lane = this.#lanes.get(job);
     if (!lane || lane.kind === "main") throw new Error("This job is finished or was stopped. End your task now.");
     if (this.#clientOf(lane) !== client) throw new Error("This job belongs to another T3 thread. End your task now.");
-    if (!this.#allowed(lane)) throw new Error("The learner turned background work off. End your task now.");
+    if (lane.stopped || !this.#allowed(lane)) throw new Error("The learner turned background work off. End your task now.");
     Object.assign(lane, { issued: true, touched: Date.now() });
     return lane;
   }
@@ -320,14 +327,22 @@ export class Relay {
     if (!choice?.on) return false;
     const name = this.#clients.get(this.#clientOf(lane))?.name;
     if (!name || name === choice.provider) return true;
+    if (!choice.provider) { // chosen while no agent was connected
+      choice.provider = name;
+      this.#save();
+      return true;
+    }
     this.#off(lane.key, "Another provider opened this lesson. Turn background work on again to use it.");
     this.#save();
     return false;
   }
   #off(key, reason, keep = true) {
     this.#automation[key] = { on: false, ...(keep ? { reason } : {}) };
-    // Only stop work that already started. The rest waits for the learner to allow it.
-    for (const lane of this.#lanes.values()) if (lane.key === key && !lane.foreground && lane.issued) lane.request?.reject(new Error(reason));
+    // Only stop work that already started, even between two requests. The rest waits for the learner to allow it.
+    for (const lane of this.#lanes.values()) if (lane.key === key && !lane.foreground && lane.issued) {
+      lane.stopped = reason;
+      lane.request?.reject(new Error(reason));
+    }
   }
   #close(lane) {
     if (!lane) return;

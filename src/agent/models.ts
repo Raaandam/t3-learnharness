@@ -30,7 +30,7 @@ import { ANTIGRAVITY_PROVIDER } from "./antigravity/constants.ts";
 import { rejectAntigravityStream } from "./antigravity/provider.ts";
 import { nativeSubscriptionId, nativeSubscriptionModel } from "./subscription-bridge.ts";
 import { nativeSubscriptionStream } from "./subscription-stream.ts";
-import { createT3Provider, t3Host } from "./t3.ts";
+import { createT3Provider, T3_MODEL, T3_PROVIDER, t3Host } from "./t3.ts";
 
 /** App identity is immutable and shared by Models and every native Agent.
  * Agent's default Pi attribution otherwise overrides the Models identity. */
@@ -280,6 +280,8 @@ function withGoogleSignatureGuard(
  *  keys seam reflects file-saved keys into env), so the engine never
  *  hardcodes OpenRouter's. */
 export function piEngineForSpec(spec: ResolvedModelSpec, background: boolean | (() => boolean) = true, lifecycle?: ChatGPTDispatchLifecycle, cacheRetention?: () => CacheRetention | undefined, assertDispatch?: () => void, sessionSignal?: AbortSignal, transportPolicy: DispatchTransportPolicy = "saved-binding"): PiEngine {
+	// Saved choices can name other providers. In T3 only the T3 agent does the work.
+	if (t3Host()) spec = { ...spec, provider: T3_PROVIDER, id: T3_MODEL };
 	// Subscription adapters can await again after Pi requests a stream. Use
 	// their transport's existing admission hook too, not just the worker gate.
 	const admission = assertDispatch ? {

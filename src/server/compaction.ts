@@ -60,10 +60,10 @@ const SUMMARIZER_SYSTEM_PROMPT =
 /** The one-shot summary call: zero tools, one turn, text out. The engine
  *  is the chat's own conversation engine (owner ruling: the session's
  *  model writes its own summary). Injectable for tests. */
-export type Summarizer = (prompt: string, engine: PiEngine) => Promise<{ summary: string; usage: Usage }>;
+export type Summarizer = (prompt: string, engine: PiEngine, chatId?: string) => Promise<{ summary: string; usage: Usage }>;
 
 /** The production summarizer over the sub-agent seam. */
-async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ summary: string; usage: Usage }> {
+async function subagentSummarizer(prompt: string, engine: PiEngine, chatId?: string): Promise<{ summary: string; usage: Usage }> {
 	let usage: Usage = {
 		input: 0,
 		output: 0,
@@ -81,6 +81,7 @@ async function subagentSummarizer(prompt: string, engine: PiEngine): Promise<{ s
 		prompt,
 		engine,
 		systemPrompt: SUMMARIZER_SYSTEM_PROMPT,
+		chatId,
 		// Operational work for the foreground conversation, not a worker task.
 		bypassWorkerRequestAdmission: true,
 		onUsage: (u) => {
@@ -258,7 +259,7 @@ async function compact(deps: CompactionDeps, chatId: string): Promise<void> {
 			if (!current || !canUseRecord(current)) throw new DOMException("The saved session binding is no longer available.", "AbortError");
 			deps.engine.assertDispatch?.();
 		} } : deps.engine;
-		const { summary, usage } = await summarize(prompt, engine);
+		const { summary, usage } = await summarize(prompt, engine, chatId);
 		if (canUseRecord) engine.assertDispatch?.();
 		const trimmed = summary.trim();
 		if (!trimmed) return; // an empty summary is a refusal artifact — leave the record honest

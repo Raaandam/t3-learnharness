@@ -40,6 +40,7 @@ function Page() {
 function CardBar() {
   const { href } = usePlace();
   const [status, setStatus] = useState();
+  const [look, setLook] = useState();
   const at = useRef();
   at.current = href.split("?")[0]; // without ?prompt=, which would send the topic again
   useEffect(() => {
@@ -55,11 +56,16 @@ function CardBar() {
     addEventListener("message", choose);
     return () => { events.close(); removeEventListener("message", choose); };
   }, []);
+  useEffect(() => { // the bar follows the app's theme
+    const observer = new MutationObserver(() => setLook({}));
+    observer.observe(document.documentElement, { attributes: true });
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     if (!status) return;
-    const { backgroundColor, color, colorScheme } = getComputedStyle(document.body); // the bar follows the app's theme
+    const { backgroundColor, color, colorScheme } = getComputedStyle(document.body);
     tell({ learnharness: "status", status, lesson: /^\/chat\/(chat_\w+)/.exec(href)?.[1], style: { backgroundColor, color, colorScheme } });
-  }, [status, href]);
+  }, [status, href, look]);
   return null;
 }
 

@@ -2,7 +2,7 @@ name: T3 integration
 
 on:
   push:
-    paths: ["integrations/t3/**", "src/**", "app/**", "components/**", "plugins/**", "package-lock.json", ".github/workflows/t3.yml"]
+    paths: ["integrations/t3/**", "src/**", "app/**", "components/**", "plugins/**", "scripts/**", "config.ts", "package.json", "package-lock.json", ".github/workflows/t3.yml"]
   workflow_dispatch:
 
 permissions:

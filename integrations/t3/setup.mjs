@@ -43,8 +43,9 @@ async function stopHost() {
   const running = () => fetch("http://127.0.0.1:" + host.port + "/__t3/boot", { headers: { "x-lh-t3": host.token } }).then(res => res.ok, () => false);
   if (!await running()) return;
   console.log("Stopping the running LearnHarness.");
-  process.kill(host.pid);
-  while (await running()) await new Promise(resolve => setTimeout(resolve, 200));
+  try { process.kill(host.pid); } catch { /* it ended by itself */ }
+  for (const deadline = Date.now() + 15_000; await running(); await new Promise(resolve => setTimeout(resolve, 200)))
+    if (Date.now() > deadline) throw new Error("LearnHarness is still running as process " + host.pid + ". End it and run this again.");
 }
 
 /** True when npm already installed exactly what the lock file asks for. */
@@ -67,19 +68,30 @@ const hasLessons = dir => existsSync(path.join(dir, "chats")) || existsSync(path
 /** Copy a data folder. Its lessons, graph, settings and plugins keep their format. */
 function importData(given) {
   const found = given ? [path.resolve(process.env.INIT_CWD ?? ".", given)] : dataFolders();
-  if (found.length !== 1) throw new Error(found.length ? "Pick one with --import=<folder>:\n" + found.join("\n") : "No LearnHarness data was found. Name the folder with --import=<folder>.");
-  const [from] = found;
+  if (found.length !== 1) throw new Error(found.length ? "Pick one with --import <folder>:\n" + found.join("\n") : "No LearnHarness data was found. Name the folder with --import <folder>.");
+  const [from] = found.map(dir => existsSync(dir) ? realpathSync(dir) : dir);
   if (!hasLessons(from)) throw new Error("There are no LearnHarness lessons in " + from);
-  if (path.relative(path.resolve(profile), from) === "") throw new Error("T3 already uses this folder.");
-  const copy = profile + "-import";
-  rmSync(copy, { recursive: true, force: true });
-  // Keys and sign-ins stay where they are. T3's agents do the work here.
-  const skip = /^(auth\.json|.*-credentials\.json.*|debug|t3-.*)$/;
-  cpSync(from, copy, { recursive: true, filter: file => path.dirname(file) !== from || !skip.test(path.basename(file)) });
+  mkdirSync(path.dirname(profile), { recursive: true });
+  const target = path.join(realpathSync(path.dirname(profile)), path.basename(profile));
+  const inside = (dir, parent) => !/^\.\.($|[\\/])/.test(path.relative(parent, dir)) && !path.isAbsolute(path.relative(parent, dir));
+  if (inside(from, target) || inside(target, from)) throw new Error("T3 already uses this folder, or one is inside the other.");
+  const copy = mkdtempSync(profile + "-import-");
+  try { copyData(from, copy); } catch (error) { rmSync(copy, { recursive: true, force: true }); throw error; }
+  if (existsSync(profile)) {
+    const old = profile + "-before-import-" + Date.now();
+    renameSync(profile, old);
+    console.log("The T3 lessons you had are kept in " + old);
+  }
+  renameSync(copy, profile);
+}
+function copyData(from, copy) {
+  // Keys and sign-ins stay where they are, also those of plugins. T3's agents do the work here.
+  const secret = /^(\.?auth\.json.*|(.*-|\.)?credentials\.json.*)$/, local = /^(debug|t3-.*)$/;
+  cpSync(from, copy, { recursive: true, filter: file => !secret.test(path.basename(file)) && (path.dirname(file) !== from || !local.test(path.basename(file))) });
   // The copied choices name models of other providers, so the T3 agent takes their place.
   const settings = readJson(path.join(copy, "settings.json"));
   if (settings) {
-    delete settings.models;
+    for (const name of ["models", "claudeCode", "antigravity", "customProvider"]) delete settings[name];
     delete settings.agent?.models;
     writeFileSync(path.join(copy, "settings.json"), JSON.stringify(settings, null, 2));
   }
@@ -93,12 +105,6 @@ function importData(given) {
     delete chat.settings.thinkingLevel;
     writeFileSync(file, JSON.stringify(chat));
   }
-  if (existsSync(profile)) {
-    const old = profile + "-before-import-" + Date.now();
-    renameSync(profile, old);
-    console.log("The T3 lessons you had are kept in " + old);
-  }
-  renameSync(copy, profile);
   console.log("Copied " + lessons + " lessons from " + from);
 }
 
@@ -124,16 +130,18 @@ async function test(node, server) {
 
 try {
   if (!npm) throw new Error("Run this with npm run t3:setup.");
-  const given = process.argv.slice(2).find(arg => arg === "--import" || arg.startsWith("--import="));
+  const args = process.argv.slice(2).flatMap(arg => arg.startsWith("--import=") ? ["--import", arg.slice(9)] : arg);
+  const wantsImport = args.indexOf("--import");
   const node = findNode();
   const env = { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: "1" };
   const PATH = Object.keys(env).find(key => key.toUpperCase() === "PATH");
   env[PATH] = path.dirname(node) + path.delimiter + env[PATH];
   await stopHost();
-  if (given) importData(given.slice("--import=".length));
+  if (wantsImport >= 0) importData(args[wantsImport + 1]);
   if (!installed(root)) run(process.execPath, [npm, "ci", "--include=dev", "--no-audit", "--no-fund"], env);
   if (!pluginFolders.every(installed)) run(process.execPath, [npm, "run", "plugins:setup"], env);
   run(process.execPath, [npm, "run", "t3:build"], env);
+  await stopHost(); // T3 can have started the old version meanwhile
   const server = path.join(root, "integrations", "t3", "server.mjs");
   await test(node, server);
   console.log(`

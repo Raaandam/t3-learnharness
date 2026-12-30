@@ -49,7 +49,7 @@ async function buildClient() {
   const { metafile } = await build({
     absWorkingDir: root, entryPoints: [path.join(here, "client.jsx"), path.join(here, "boot.js")], outdir: out,
     bundle: true, splitting: true, format: "esm", target: "es2022", platform: "browser", minify: true, jsx: "automatic", metafile: true, logLimit: 5,
-    define: { ...define, "process.env": "{}" }, loader: { ".woff2": "file", ".woff": "file", ".ttf": "file" },
+    define: { ...define, "process.env": "{}", "process.env.LH_T3": '"1"', "window.location.pathname": "window.__t3.path" }, loader: { ".woff2": "file", ".woff": "file", ".ttf": "file" },
     external: ["./client.js"],
     plugins: [{ name: "card", setup(b) {
       b.onResolve({ filter: /^next\/(navigation|link)$/ }, () => ({ path: path.join(here, "next.jsx") }));

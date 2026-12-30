@@ -317,6 +317,8 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 	const searchAddable = searchRows.filter(status => !status.present && status.source !== "env");
 
 	return <div ref={editorScopeRef} className="contents">
+		{/* Inside T3 Code the T3 agent is the model (integrations/t3). */}
+		{process.env.LH_T3 ? <p className="text-xs text-muted-foreground">Your T3 agent is the model here, so LearnHarness needs no model provider.</p> : <>
 		<SettingsGroup label="Subscriptions" testid="group-subscriptions"><SubscriptionConnections /></SettingsGroup>
 		<SettingsGroup label="External CLI" testid="group-external-cli">
 			<ClaudeCodeInstallationStatus onReadyChange={onClaudeReady} />
@@ -353,6 +355,7 @@ export function ProviderSections({ setup, engine, initialRow, navigationRequest,
 				{unknownRows.map(status => <KeyTableRow key={status.id} label={status.id} status={status} testid={`unknown-${status.id}`} />)}
 			</div>}
 		</SettingsGroup>
+		</>}
 		{!setup && <>
 			<DictationGroup engine={engine} statuses={keys?.keys ?? null} openRow={openRow}
 				toggleEditor={row => openRow === row ? foldRow(row) : setOpenRow(row)} foldEditor={foldRow} saveKey={saveKey} deleteKey={saveKey} />
