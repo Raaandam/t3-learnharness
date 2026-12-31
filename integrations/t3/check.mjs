@@ -68,12 +68,12 @@ class Session {
     return turn;
   }
   async job(kind) {
-    for (let i = 0; ; i++) {
+    return until(async () => {
+      // A pending teacher turn can return immediately while a helper starts.
+      if (!this.#jobs.some(j => j.kind === kind)) await this.call("lesson_next");
       const index = this.#jobs.findIndex(j => j.kind === kind);
       if (index >= 0) return this.#jobs.splice(index, 1)[0].job;
-      assert(i < 20, "No " + kind + " job arrived.");
-      await this.call("lesson_next");
-    }
+    }, kind + " job");
   }
   /** Reply as the lesson agent and return its next request. */
   async say(turn, calls, text) {
@@ -771,8 +771,9 @@ export async function checkRelay() {
   const slow = new Relay({ file: file + ".slow", titleOf: key => key, idleMs: 11_000 });
   slow.connect("s", "claude-code");
   assert.match((await slow.next("s", { wait: 20 })).text, /Call lesson_next again/);
-  await delay(9000);
-  assert.match((await slow.next("s", { wait: 5000 })).text, /End your turn/);
+  // Cross the deadline before asking again so an early timer cannot affect the assertion.
+  await delay(11_100);
+  assert.match((await slow.next("s", { wait: 20 })).text, /End your turn/);
 
   relay.automate("b", two, true);
   // After a restart, work of a lesson waits for its own thread, also when another thread is used first.
