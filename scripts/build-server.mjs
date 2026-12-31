@@ -219,6 +219,14 @@ for (const [scope, name] of [["@napi-rs", "canvas"], ["@resvg", "resvg-js"]]) {
 // The native dictation worker is outside Next's module graph. The pinned
 // addon expects its platform package as a sibling; check the actual closure
 // (including the shared libraries) rather than merely the .node entrypoint.
+const lane = process.platform === "darwin" ? (process.arch === "arm64" ? "metal" : "cpu") : "cpu-vulkan";
+const nativePackage = "@transcribe-cpp/" + process.platform + "-" + process.arch + "-" + lane;
+const library = process.platform === "win32" ? "transcribe.dll" : process.platform === "darwin" ? "libtranscribe.dylib" : "libtranscribe.so";
+for (const asset of [
+	"transcribe-cpp/dist/index.js", "koffi/index.cjs", nativePackage + "/" + library, nativePackage + "/contract.json",
+	"@koromix/koffi-" + process.platform + "-" + process.arch + "/" + process.platform + "_" + process.arch + "/koffi.node",
+]) requireAsset(path.join("node_modules", asset));
+
 const sherpaPlatform = `sherpa-onnx-${process.platform === "win32" ? "win" : process.platform}-${process.arch}`;
 const sherpaLibs = process.platform === "win32"
 	? ["onnxruntime_providers_shared.dll", "onnxruntime.dll", "sherpa-onnx-c-api.dll", "sherpa-onnx-cxx-api.dll"]

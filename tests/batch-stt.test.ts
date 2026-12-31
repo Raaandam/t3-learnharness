@@ -206,12 +206,13 @@ test("a saved Chinese regional preference is sent only as the generic batch lang
 	assert.equal(res.status, 200);
 });
 
-test("Parakeet receives unchanged PCM and ignores unrelated language/model settings", async () => {
-	const config = { ...defaults, engine: "parakeet" } as const;
+for (const engine of ["parakeet", "parakeet-unified"] as const) test(engine + " receives unchanged PCM and ignores unrelated language/model settings", async () => {
+	const config = { ...defaults, engine } as const;
 	writeSettings({ version: 1, dictation: { ...config, language: "fr", groqModel: "whisper-large-v3" } });
-	const res = await batchTranscriptionPost(recording(config), "parakeet", {
+	const res = await batchTranscriptionPost(recording(config), engine, {
 		fetchFn: never,
-		local: async (audio, signal) => {
+		local: async (audio, signal, selected) => {
+			assert.equal(selected, engine);
 			assert.equal(signal.aborted, false);
 			assert.deepEqual(audio, pcm);
 			return "language English<asr_text>offline text";

@@ -1,4 +1,13 @@
-# Managed Parakeet dictation model
+# Local Parakeet dictation models
+
+## Parakeet Unified English (Local)
+
+Choose this option in **Settings → Providers → Dictation** for English transcription after recording stops. LearnHarness checks the server user's standard T3 Code folder at `~/.t3/userdata/speech/models/` for `parakeet-unified-en-0.6b-Q8_0.gguf`. It verifies the size and SHA-256 before showing **Using T3 Code model**. This file stays in place and LearnHarness never deletes it.
+
+If the file is missing or fails verification, **Download** installs the [same pinned GGUF model](https://huggingface.co/handy-computer/parakeet-unified-en-0.6b-gguf/tree/7e948f21b7bdbac698d3318db9d350f1096f3b6c) in LearnHarness (731 MB). **Remove** applies only to this copy. If both exist, remove the LearnHarness copy to switch to T3's file. Recognition uses [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) in a local worker. No cloud transcription key is required.
+
+## Parakeet TDT
+
 
 LearnHarness can run speech recognition on the computer hosting its server, using **NVIDIA Parakeet TDT 0.6B v3**. Audio is sent from the browser to that server only; Parakeet inference does not call a remote transcription provider. With browser-only access from another device, the server, not that device, runs the model.
 

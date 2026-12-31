@@ -1,5 +1,5 @@
 import {
-	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, batchDictationLanguageHint, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
+	DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE, batchDictationLanguageHint, isLocalDictationEngine, isDictationEngineId, isDictationLanguage, isGroqDictationModel,
 } from "../core/dictation.ts";
 import { normalizeBaseUrl, type DictationSettings } from "../core/settings.ts";
 import { resolveSettings } from "../core/settings-resolution.ts";
@@ -7,7 +7,7 @@ import { readSettings } from "../store/settings.ts";
 import { apiRequestRefusal } from "./desktop-access.ts";
 import { customSttKey } from "./custom-stt-key.ts";
 import { keyValue } from "./keys.ts";
-import { transcribeParakeet } from "./local-stt/http.ts";
+import { transcribeLocal } from "./local-stt/http.ts";
 
 type Config = Required<DictationSettings>;
 const HEADER_LIMIT = 8192;
@@ -40,7 +40,7 @@ function recordingConfig(request: Request): Config | undefined {
 function stillCurrent(config: Config): boolean {
 	const current = resolveSettings(readSettings()).dictation;
 	return config.engine === current.engine
-		&& (config.engine === "parakeet" || config.language === current.language)
+		&& (isLocalDictationEngine(config.engine) || config.language === current.language)
 		&& (config.engine !== "groq" || config.groqModel === current.groqModel)
 		&& (config.engine !== "custom" || (config.customBaseUrl === current.customBaseUrl && config.customModel === current.customModel));
 }
@@ -136,7 +136,7 @@ function wav(pcm: Uint8Array<ArrayBuffer>): Blob {
 
 /** POST handler shared by the dynamic batch routes. Dependency injection is
  * limited to the transport and on-device inference for offline tests. */
-export async function batchTranscriptionPost(request: Request, engine: string, deps = { fetchFn: fetch, local: transcribeParakeet }): Promise<Response> {
+export async function batchTranscriptionPost(request: Request, engine: string, deps = { fetchFn: fetch, local: transcribeLocal }): Promise<Response> {
 	const refusal = apiRequestRefusal(request);
 	if (refusal) return failure(refusal, 403);
 	if (!isDictationEngineId(engine) || engine === "deepgram") return failure("Unknown batch dictation engine.", 404);
@@ -161,8 +161,8 @@ export async function batchTranscriptionPost(request: Request, engine: string, d
 	const signal = AbortSignal.any([request.signal, AbortSignal.timeout(300_000)]);
 	try {
 		signal.throwIfAborted();
-		if (engine === "parakeet") {
-			const text = await deps.local(pcm, signal);
+		if (isLocalDictationEngine(engine)) {
+			const text = await deps.local(pcm, signal, engine);
 			signal.throwIfAborted();
 			return response({ text });
 		}

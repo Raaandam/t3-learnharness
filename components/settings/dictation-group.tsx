@@ -1,7 +1,7 @@
 "use client";
 
 import type { RefObject } from "react";
-import type { AuthKeyStatus, DictationEngineId } from "@/src/core";
+import { isLocalDictationEngine, type AuthKeyStatus, type DictationEngineId } from "@/src/core";
 import { DictationLanguageSetting } from "@/components/dictation-language";
 import { DICTATION_KEY_IDS } from "@/components/dictation-engines";
 import { CustomDictationSettings, DictationEngineSetting, GroqDictationModelSetting, ParakeetDictationSettings } from "./dictation-settings";
@@ -45,7 +45,7 @@ export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEd
 		})}
 		<CustomDictationSettings shown={engine === "custom"} expanded={openRow === CUSTOM_ROW}
 			onToggle={() => toggleEditor(CUSTOM_ROW)} onFold={() => foldEditor(CUSTOM_ROW)} />
-		{engine === "parakeet" ? <ParakeetDictationSettings onReadyChange={onLocalModelReady} /> : engine != null && <>
+		{isLocalDictationEngine(engine) ? <ParakeetDictationSettings key={engine} engine={engine} onReadyChange={onLocalModelReady} /> : engine != null && <>
 			{engine === "groq" && <GroqDictationModelSetting />}
 			<DictationLanguageSetting />
 			{engine === "deepgram" && statuses && !statuses.some(status => status.id === DICTATION_KEY_IDS.deepgram && status.source === "env") && <p data-testid="dictation-setup-hint" className="px-1 text-[11px] leading-relaxed text-muted-foreground/70">

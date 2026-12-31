@@ -1,3 +1,5 @@
+import { sharedModelLookup } from "../src/server/local-stt/unified.ts";
+import { localModelRequest, transcribeParakeet } from "../src/server/local-stt/http.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -81,4 +83,40 @@ test("pinned real model has fixed four artifacts", () => {
 	assert.match(PARAKEET_V3.revision, /^[0-9a-f]{40}$/);
 	assert.deepEqual(PARAKEET_V3.files.map((file) => file.name), ["tokens.txt", "decoder.int8.onnx", "joiner.int8.onnx", "encoder.int8.onnx"]);
 	for (const file of PARAKEET_V3.files) assert.match(file.sha256, /^[0-9a-f]{64}$/);
+});
+
+test("Unified verifies T3 read-only, falls back to explicit download, and removes only managed files", async t => {
+	let calls = 0;
+	const { model, dir } = fixture(t, async () => { calls++; return new Response(text); });
+	const shared = sharedModelLookup(path.dirname(dir), spec.files[0]!);
+	const file = path.join(path.dirname(dir), spec.files[0]!.name);
+	let loaded = "";
+	const deps = { model, shared, transcriber: {
+		async transcribe(target: string) { loaded = target; return "hello"; },
+		async stop() {},
+	} };
+	const request = async (method: string) => (await (await localModelRequest(
+		new Request("http://localhost/api/stt/local/model?engine=parakeet-unified", { method }), deps,
+	)).json()).model;
+	assert.equal((await request("GET")).state, "missing");
+	fs.writeFileSync(file, text);
+	for (const method of ["GET", "POST", "DELETE"]) assert.equal((await request(method)).shared, true);
+	assert.equal(calls, 0);
+	assert.equal(fs.readFileSync(file, "utf8"), text);
+	const run = () => transcribeParakeet(new Uint8Array(2), new AbortController().signal, deps);
+	await run();
+	assert.equal(loaded, file);
+	fs.writeFileSync(file, "bad");
+	fs.utimesSync(file, 1, 1);
+	assert.equal((await request("GET")).state, "missing");
+	await assert.rejects(run(), /not downloaded/);
+	assert.equal(calls, 0);
+	await request("POST");
+	await model.download();
+	assert.equal(calls, 1);
+	await run();
+	assert.equal(loaded, path.join(dir, spec.files[0]!.name));
+	await request("DELETE");
+	assert.equal(fs.existsSync(dir), false);
+	assert.equal(fs.readFileSync(file, "utf8"), "bad");
 });

@@ -1,12 +1,12 @@
 /** POST starts the explicit model download; DELETE cancels or removes it. */
-import { localSttDownloadResponse, localSttRemoveResponse } from "@/src/server";
+import { localModelRequest } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
-export function POST() {
-	return localSttDownloadResponse();
+export function POST(request: Request) {
+	return localModelRequest(request);
 }
 
-export function DELETE() {
-	return localSttRemoveResponse();
+export function DELETE(request: Request) {
+	return localModelRequest(request);
 }

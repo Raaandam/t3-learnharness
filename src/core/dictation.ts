@@ -1,11 +1,19 @@
 export const DICTATION_ENGINES = [
 	{ id: "deepgram", label: "Deepgram", keyId: "DEEPGRAM_API_KEY" },
 	{ id: "parakeet", label: "Parakeet (on-device)" },
+	{ id: "parakeet-unified", label: "Parakeet Unified English (Local)" },
 	{ id: "custom", label: "Custom transcription server" },
 	{ id: "openai", label: "OpenAI", keyId: "OPENAI_API_KEY" },
 	{ id: "groq", label: "Groq", keyId: "GROQ_API_KEY" },
 ] as const;
 export type DictationEngineId = (typeof DICTATION_ENGINES)[number]["id"];
+export type LocalDictationEngine = "parakeet" | "parakeet-unified";
+export function isLocalDictationEngine(engine: unknown): engine is LocalDictationEngine {
+	return engine === "parakeet" || engine === "parakeet-unified";
+}
+export function localModelUrl(engine: LocalDictationEngine, action = false): string {
+	return "/api/stt/local" + (action ? "/model" : "") + (engine === "parakeet-unified" ? "?engine=parakeet-unified" : "");
+}
 export function isDictationEngineId(value: unknown): value is DictationEngineId {
 	return DICTATION_ENGINES.some(engine => engine.id === value);
 }

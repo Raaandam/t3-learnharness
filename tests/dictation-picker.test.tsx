@@ -61,6 +61,7 @@ async function fixture(failRead = false) {
 		cancelAnimationFrame: clearTimeout,
 		fetch: async (url: string, init?: RequestInit) => {
 			if (url === "/api/keys") return Response.json({ keys: state.keys, providers: [] });
+			if (url === "/api/stt/local?engine=parakeet-unified") return Response.json({ model: { state: "ready", shared: true, totalBytes: 731357568 } });
 			if (url === "/api/stt/local") return Response.json({ model: { id: "parakeet", label: "Parakeet", state: "missing", totalBytes: 670_000_000 } });
 			if (url === "/api/settings") return state.failRead ? Response.json({}, { status: 500 }) : Response.json({ settings: state.record, dictationEngine: state.selectedOverride === undefined ? selectedDictationEngine(state.record.dictation?.engine, state.keys.some(key => key.id === "DEEPGRAM_API_KEY" && key.present)) : state.selectedOverride });
 			assert.equal(url, "/api/settings/dictation");
@@ -286,6 +287,18 @@ test("engine display follows live selection metadata instead of stale key invent
 	assert.equal(byTest("key-deepgram_api_key"), null);
 });
 
+test("Unified English reuses T3 without offering removal or download", async () => {
+	const f = await fixture();
+	const { KeysSection } = await import("../components/settings/keys-section.tsx");
+	await f.render(<KeysSection />);
+	await click(byTest("dictation-engine"));
+	await click(byTest("dictation-engine-parakeet-unified"));
+	assert.equal(f.state.record.dictation?.engine, "parakeet-unified");
+	const group = byTest("group-dictation");
+	assert.match(group.textContent!, /Using T3 Code model/);
+	assert.doesNotMatch(group.textContent!, /Download|Remove|Automatic/);
+});
+
 test("choosing Parakeet saves one engine, offers an explicit download, and locks selection during recording", async () => {
 	const f = await fixture();
 	const { KeysSection } = await import("../components/settings/keys-section.tsx");
@@ -299,7 +312,7 @@ test("choosing Parakeet saves one engine, offers an explicit download, and locks
 	let options = byTest("dictation-engine-menu");
 	assert(options.hasAttribute("data-lh-menu-options"));
 	assert.deepEqual([...options.querySelectorAll('button')].map(option => option.dataset.testid),
-		["deepgram", "parakeet", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
+		["deepgram", "parakeet", "parakeet-unified", "custom", "openai", "groq"].map(id => `dictation-engine-${id}`));
 	await key(options, "ArrowDown");
 	assert.equal(document.activeElement, byTest("dictation-engine-deepgram"));
 	await key(byTest("dictation-engine-deepgram"), "ArrowDown");

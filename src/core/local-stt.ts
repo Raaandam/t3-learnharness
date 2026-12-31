@@ -4,7 +4,7 @@ import { DICTATION_MAX_PCM_BYTES, DICTATION_SAMPLE_RATE } from "./dictation.ts";
 export type LocalSttModelState =
 	| { state: "missing"; totalBytes: number; error?: string }
 	| { state: "downloading"; receivedBytes: number; totalBytes: number }
-	| { state: "ready"; totalBytes: number };
+	| { state: "ready"; shared?: boolean; totalBytes: number };
 
 export interface LocalSttStatus {
 	model: LocalSttModelState & { id: string; label: string };

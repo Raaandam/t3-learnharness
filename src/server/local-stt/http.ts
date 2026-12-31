@@ -1,3 +1,5 @@
+import { sharedModelLookup, UNIFIED } from "./unified.ts";
+import { isLocalDictationEngine, type LocalDictationEngine } from "../../core/dictation.ts";
 import path from "node:path";
 import { DICTATION_MODELS_DIR } from "../../../config.ts";
 import type { LocalSttStatus } from "../../core/local-stt.ts";
@@ -7,20 +9,39 @@ import { createLocalTranscriber, type LocalTranscriber } from "./runtime.ts";
 export interface LocalSttDeps {
 	model: LocalSttModel;
 	transcriber: LocalTranscriber;
+	shared?: () => Promise<string | null>;
 	removal?: Promise<void>;
 }
 
 // The gate and child must be shared across route bundles and dev reloads.
-const GLOBAL_KEY = Symbol.for("learnharness.localStt");
-function localSttDeps(): LocalSttDeps {
+function localSttDeps(engine: LocalDictationEngine = "parakeet"): LocalSttDeps {
+	const key = Symbol.for("learnharness.localStt." + engine);
+	const spec = engine === "parakeet" ? PARAKEET_V3 : UNIFIED;
 	const store = globalThis as unknown as Record<symbol, LocalSttDeps | undefined>;
-	return (store[GLOBAL_KEY] ??= {
-		model: createLocalSttModel({ spec: PARAKEET_V3, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, PARAKEET_V3.id) }),
+	return (store[key] ??= {
+		model: createLocalSttModel({ spec, dir: path.join(/* turbopackIgnore: true */ DICTATION_MODELS_DIR, spec.id) }),
 		transcriber: createLocalTranscriber(),
+		shared: engine === "parakeet-unified" ? sharedModelLookup() : undefined,
 	});
 }
 
 const headers = { "Cache-Control": "no-store" };
+
+export async function localModelRequest(request: Request, injected?: LocalSttDeps): Promise<Response> {
+	const engine = new URL(request.url).searchParams.get("engine") ?? "parakeet";
+	if (!isLocalDictationEngine(engine)) return Response.json({ error: "Unknown local model" }, { status: 400, headers });
+	const deps = injected ?? localSttDeps(engine);
+	// A managed installation stays visible so its owner can always remove it.
+	const state = deps.model.status();
+	if (state.state === "missing" && await deps.shared?.() && deps.model.status().state === "missing") {
+		const { id, label } = deps.model.spec;
+		const status: LocalSttStatus = { model: { id, label, state: "ready", shared: true, totalBytes: state.totalBytes } };
+		return Response.json(status, { headers });
+	}
+	if (request.method === "POST") return localSttDownloadResponse(deps);
+	if (request.method === "DELETE") return localSttRemoveResponse(deps);
+	return localSttStatusResponse(deps);
+}
 
 export function localSttStatusResponse(deps: LocalSttDeps = localSttDeps()): Response {
 	const status: LocalSttStatus = { model: { ...deps.model.status(), id: deps.model.spec.id, label: deps.model.spec.label } };
@@ -52,7 +73,14 @@ export async function localSttRemoveResponse(deps: LocalSttDeps = localSttDeps()
 export async function transcribeParakeet(pcm: Uint8Array, signal: AbortSignal, deps: LocalSttDeps = localSttDeps()): Promise<string> {
 	signal.throwIfAborted();
 	if (deps.removal) throw new Error("Model removal is in progress");
-	const dir = deps.model.directory();
+	const managed = deps.model.directory();
+	const dir = managed && deps.shared ? path.join(managed, deps.model.spec.files[0]!.name) : managed ?? await deps.shared?.();
+	signal.throwIfAborted();
+	if (deps.removal) throw new Error("Model removal is in progress");
 	if (!dir) throw new Error("The on-device speech model is not downloaded");
 	return deps.transcriber.transcribe(dir, pcm, signal);
+}
+
+export function transcribeLocal(pcm: Uint8Array, signal: AbortSignal, engine: LocalDictationEngine) {
+	return transcribeParakeet(pcm, signal, localSttDeps(engine));
 }

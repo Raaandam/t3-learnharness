@@ -12,6 +12,14 @@ let loaded = null;
 
 function recognizerFor(dir) {
 	if (loaded && loaded.dir === dir) return loaded.recognizer;
+	if (dir.endsWith(".gguf")) {
+		const recognizer = import("transcribe-cpp").then(({ TranscribeModel }) => TranscribeModel.load(dir));
+		loaded = { dir, recognizer };
+		recognizer.catch(() => {
+			if (loaded?.recognizer === recognizer) loaded = null;
+		});
+		return recognizer;
+	}
 	const sherpa = require("sherpa-onnx-node");
 	const recognizer = sherpa.OfflineRecognizer.createAsync({
 		featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
@@ -48,6 +56,11 @@ async function transcribe(dir, pcm) {
 	for (const [start, end] of splitAtQuietPoints(samples, SAMPLE_RATE)) {
 		if (!audible(samples, start, end)) continue;
 		const recognizer = await recognizerFor(dir);
+		if (dir.endsWith(".gguf")) {
+			const result = await recognizer.transcribe(samples.subarray(start, end));
+			if (result.text.trim()) parts.push(result.text.trim());
+			continue;
+		}
 		const stream = recognizer.createStream();
 		stream.acceptWaveform({ sampleRate: SAMPLE_RATE, samples: samples.subarray(start, end) });
 		await recognizer.decodeAsync(stream);
