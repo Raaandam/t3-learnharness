@@ -6,7 +6,7 @@ LearnHarness runs in a T3 conversation with its original server code, prompts, s
 - [Features, providers and terms](parity.md)
 - [Tests and evidence](verification.md)
 
-Based on LearnHarness `3b2eedf2`. T3 behavior was read from its source at [`ebfba787`](https://github.com/pingdotgg/t3code/tree/ebfba7879195ab4d3e75bec0995c851ce61c3e08) and then tested in the installed app. Last reviewed 31 December 2026.
+Based on LearnHarness `b33ad5fc`. T3 behavior was read from its source at [`ebfba787`](https://github.com/pingdotgg/t3code/tree/ebfba7879195ab4d3e75bec0995c851ce61c3e08) and then tested in the installed app. Last reviewed 31 December 2026.
 
 ## LearnHarness today
 
@@ -72,12 +72,13 @@ LearnHarness keeps every decision it makes today: which role is active, which to
 | `relay.mjs` | Turns model requests into work for T3 agents, and holds background work until the learner allows it |
 | `card.html` | Frame of the card and the browser panel, with the agent's state and the background choice |
 | `client.jsx`, `boot.js`, `next.jsx` | Start the original React app without Next.js and without its own web origin |
-| `build.mjs`, `setup.mjs` | Build and one-command install |
+| `install.sh`, `install.ps1` | One-command install and update: download, then `setup.mjs` |
+| `build.mjs`, `setup.mjs` | Build and setup |
 | `check.mjs`, `test.mjs`, `regression.mjs` | Tests |
 
 ### Changes to original files
 
-The integration adds 155 lines and removes 24 across eighteen files, including two lines in the main README. The normal app works as before. Only its file tools now also keep the keys of the T3 version closed.
+The integration adds 173 lines and removes 24 across eighteen files, including twenty lines in the main README. The normal app works as before. Only its file tools now also keep the keys of the T3 version closed.
 
 | File | Change |
 |---|---|

@@ -7,25 +7,33 @@ Learn with the original LearnHarness app inside a T3 Code conversation. The agen
 You need:
 
 - T3 Code, with at least one of Codex, Claude Code or Antigravity signed in
-- Git and Node.js 20 or newer with npm. If your Node is older than 24.10, setup adds a private copy of Node 26 inside this folder.
-- About 3 GB of free disk space, on a drive where this folder can stay
+- Git and Node.js 20 or newer with npm. If your Node is older than 24.10, setup adds a private copy of Node 26 inside the LearnHarness folder.
+- About 3 GB of free disk space, on a drive where the LearnHarness folder can stay
 - Interactive demos require Chrome, Edge or Chromium. Figures and PDF reading work without them.
 
+On macOS or Linux:
+
 ```bash
-git clone -b design/t3-integration https://github.com/Raaandam/learnharness-t3.git
-cd learnharness-t3
-npm run t3:setup
+curl -fsSL https://raw.githubusercontent.com/Raaandam/learnharness/main/integrations/t3/install.sh | sh
 ```
 
-The T3 version is on the branch `design/t3-integration`, so `-b` is needed until it is merged into `main`.
+On Windows, in PowerShell:
 
-Setup takes about six minutes. It installs LearnHarness and its five core plugins, builds the app, starts it once to test it, and prints one sentence. Paste that sentence into any T3 thread. It tells the agent to register the MCP server `learnharness`. You can also add the printed command yourself under Settings → Tools → MCP servers.
+```powershell
+irm https://raw.githubusercontent.com/Raaandam/learnharness/main/integrations/t3/install.ps1 | iex
+```
+
+This puts LearnHarness in the folder `learnharness` in your user folder. To choose another place, set `LEARNHARNESS_DIR` to a folder that doesn't exist yet, for example `$env:LEARNHARNESS_DIR = "D:\learnharness"` in PowerShell. Keep the folder where it is afterwards, because T3 starts LearnHarness from there.
+
+It takes about six minutes. It downloads and installs LearnHarness and its five core plugins, builds the app, starts it once to test it, and prints one sentence. Paste that sentence into any T3 thread. It tells the agent to register the MCP server `learnharness`. You can also add the printed command yourself under Settings → Tools → MCP servers.
 
 Then start a **new** thread in any project and write, for example:
 
 > Teach me why a square's area grows by four when its side doubles. Use LearnHarness.
 
 ### Bring your existing lessons
+
+In the LearnHarness folder:
 
 ```bash
 npm run t3:setup -- --import
@@ -35,12 +43,9 @@ This copies the lessons, knowledge graph, settings and plugins of an installed L
 
 ### Update
 
-End running lessons in T3 first.
+End running lessons in T3 first. Then run the install command again. It downloads the newest version and keeps your lessons. If you chose a folder with `LEARNHARNESS_DIR`, set it again first.
 
-```bash
-git pull
-npm run t3:setup
-```
+In a copy you cloned yourself, `git pull` and `npm run t3:setup` do the same.
 
 If setup prints another command than before, for example after you changed Node, paste its sentence into a T3 thread again. T3 starts LearnHarness with the exact path of Node.
 

@@ -22,7 +22,25 @@ Instead of just giving you an explanation, it uses your answers and thinking to 
 
 ![LearnHarness teaching session](docs/assets/teaching-session.png)
 
-> **This copy also runs inside [T3 Code](https://t3.codes).** Codex, Claude Code or Antigravity teaches in your T3 conversation, on the subscription you already use there. Run `npm run t3:setup` and see [LearnHarness in T3 Code](integrations/t3/README.md).
+## Use it in T3 Code
+
+This fork also runs LearnHarness inside [T3 Code](https://t3.codes). Codex, Claude Code or Antigravity teaches in your T3 conversation, on the subscription you already use there. One command installs it. Run it again to update.
+
+On macOS or Linux:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Raaandam/learnharness/main/integrations/t3/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/Raaandam/learnharness/main/integrations/t3/install.ps1 | iex
+```
+
+Then paste the sentence it prints into a T3 thread. [What you need and how to use it](integrations/t3/README.md)
+
+For the desktop app, use the [original LearnHarness](https://learnharness.ai).
 
 ## How it works
 

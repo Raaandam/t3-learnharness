@@ -22,14 +22,34 @@ jobs:
         os: [windows-2025, macos-15, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      LEARNHARNESS_REPO: ${{ github.workspace }}
+      LEARNHARNESS_DIR: ${{ github.workspace }}/../installed-learnharness
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: "20"
-      - run: npm run t3:setup
-      - name: Setup works again
-        run: npm run t3:setup
+      - name: Install on macOS and Linux
+        if: runner.os != 'Windows'
+        run: sh < integrations/t3/install.sh
+      - name: Install on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Get-Content -Raw integrations/t3/install.ps1 | Invoke-Expression
+      - name: Publish a newer version
+        shell: bash
+        run: git -c user.name=Check -c user.email=check@example.com commit --quiet --allow-empty -m "A newer version"
+      - name: Update on macOS and Linux
+        if: runner.os != 'Windows'
+        run: sh < integrations/t3/install.sh
+      - name: Update on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Get-Content -Raw integrations/t3/install.ps1 | Invoke-Expression
+      - name: The newer version is there
+        shell: bash
+        run: test "$(git -C "$LEARNHARNESS_DIR" log -1 --format=%s)" = "A newer version"
 
   checks:
     name: Lesson checks
