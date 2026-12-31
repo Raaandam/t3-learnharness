@@ -18,7 +18,7 @@ main() {
     fail "$dir exists already. Set LEARNHARNESS_DIR to another folder."
   else
     echo "Installing LearnHarness in $dir"
-    git clone --single-branch --filter=blob:none "${LEARNHARNESS_REPO:-https://github.com/Raaandam/t3-learnharness.git}" "$dir"
+    git clone --single-branch "${LEARNHARNESS_REPO:-https://github.com/Raaandam/t3-learnharness.git}" "$dir"
   fi
   cd "$dir"
   npm run t3:setup

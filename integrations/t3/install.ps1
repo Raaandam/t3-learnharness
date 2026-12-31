@@ -16,7 +16,7 @@
     throw "$dir exists already. Set `$env:LEARNHARNESS_DIR to another folder."
   } else {
     Write-Host "Installing LearnHarness in $dir"
-    git clone --single-branch --filter=blob:none $repo $dir
+    git clone --single-branch $repo $dir
     if ($LASTEXITCODE) { throw "LearnHarness could not be downloaded." }
   }
   Push-Location $dir
