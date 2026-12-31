@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { windowsMicrophone, recordWindows } from "./windows-microphone";
 import { Loader2Icon, MicIcon, SquareIcon } from "lucide-react";
 import { useOptionalInteractionLayers } from "@/components/interaction-layers";
 import { Hint } from "@/components/ui/hint";
@@ -163,6 +164,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const sessionRef = useRef<DictationSession | null>(null);
 	const streamRef = useRef<MediaStream | null>(null);
 	const sourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
+	const nativeStop = useRef<(() => void) | null>(null);
 	const workletRef = useRef<AudioWorkletNode | null>(null);
 	const flushRef = useRef<(() => void) | null>(null);
 	const captureFailureRef = useRef<{ error: Error } | undefined>(undefined);
@@ -186,6 +188,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 	const cleanup = useCallback((text = "", failure?: { error: unknown }, warmNext = true) => {
 		const endGen = ++genRef.current;
 		const wasOwner = recordingOwner === owner;
+		nativeStop.current = null;
 		controllerRef.current?.abort(); controllerRef.current = null;
 		sessionRef.current?.cancel(); sessionRef.current = null;
 		flushRef.current?.(); flushRef.current = null;
@@ -229,6 +232,7 @@ export function useDictation({ append, destination = "primary", disabled = false
 		setPhase("stopping");
 		const gen = genRef.current;
 		const session = sessionRef.current;
+		if (nativeStop.current) { nativeStop.current(); return; }
 		const worklet = workletRef.current;
 		// A pending permission/setup with no capture graph has no audio to keep.
 		if (!session || !worklet) { cleanup(); return; }
@@ -274,6 +278,8 @@ export function useDictation({ append, destination = "primary", disabled = false
 		const controller = new AbortController();
 		controllerRef.current = controller;
 		try {
+			const native = windowsMicrophone();
+			if (native && !navigator.userActivation.isActive) throw new Error("Click Dictate to start the microphone.");
 			const config = await confirmRecordingConfig();
 			if (gen !== genRef.current) return;
 			if (!config) throw new DictationSetupError("Choose a dictation engine.");
@@ -288,6 +294,10 @@ export function useDictation({ append, destination = "primary", disabled = false
 			}, error => {
 				if (gen === genRef.current) cleanup(error instanceof DictationTransportError ? error.transcript : "", { error });
 			});
+			if (native) {
+				await recordWindows(session, controller.signal, stop => { nativeStop.current = stop; }, rms => { levelRef.current = rms; });
+				return;
+			}
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
 			if (gen !== genRef.current) { for (const track of stream.getTracks()) track.stop(); return; }
 			streamRef.current = stream;
@@ -381,7 +391,7 @@ export function DictationBar({ dictation, disabled = false }: { dictation: Dicta
 	// Keep the invoking button mounted while connecting. A modal FocusScope
 	// would otherwise replace lost focus, revoking the setup start's ticket.
 	return <div className={active ? "flex w-full min-w-0 items-center gap-2" : "contents"} data-testid={active ? "dictation-bar" : undefined}>
-		<Hint label={active ? "Stop dictation (Esc)" : "Dictate"} action={active ? undefined : "toggle-dictation"} side="top">
+		<Hint label={active ? "Stop dictation. Esc discards the recording." : "Dictate"} action={active ? undefined : "toggle-dictation"} side="top">
 			<button ref={active ? controlRef : undefined} type="button" onClick={toggle}
 				disabled={active ? phase === "stopping" : disabled || blocked} aria-label={active ? "Stop dictation" : "Dictate"} data-testid="dictation-toggle"
 				className={active

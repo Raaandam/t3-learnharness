@@ -208,6 +208,7 @@ try {
 if (!boot) tell({ learnharness: response?.ok === false ? "lost" : "failed" });
 else {
   window.lh = desktop;
+  if (boot.nativeMic && window.origin === "null") window.lhWindowsMic = true;
   const kept = Object.entries(boot.storage), tab = "t3-tab:" + card + ":", save = (key, value) => void post("/__t3/storage", { key, value });
   Object.defineProperty(window, "localStorage", { value: storage(kept, save, true) });
   // A first message that was not sent yet survives a reload of this card, as in a browser tab.

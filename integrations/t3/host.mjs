@@ -1,5 +1,6 @@
 // Runs the original LearnHarness server code and pages on this PC for the T3 lesson card.
 // server.mjs starts it when a T3 session needs it. It ends a minute after the last session, card and panel closed.
+import { microphone } from "./microphone.mjs";
 import http from "node:http";
 import path from "node:path";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -66,6 +67,7 @@ try { lock.exec("BEGIN EXCLUSIVE"); } catch (error) {
 process.on("exit", () => lock.close()); // without a use, Node would clean the lock up soon
 const last = readRecord(hostFile);
 const token = /^[0-9a-f]{64}$/.test(last.token) ? last.token : randomBytes(32).toString("hex");
+const nativeMic = process.platform === "win32" && process.arch !== "ia32" ? microphone(dataDir) : undefined;
 const pageToken = randomBytes(32).toString("hex");
 writeFileSync(hostFile + ".tmp", JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
 renameSync(hostFile + ".tmp", hostFile);
@@ -381,6 +383,11 @@ async function handle(req, res) {
   const client = req.headers["x-lh-client"] ?? url.searchParams.get("t3client") ?? undefined;
   url.searchParams.delete("t3token");
   url.searchParams.delete("t3client");
+  if (pathname === "/__t3/microphone") {
+    if (!nativeMic || req.headers.origin !== "null" || !same(req.headers["x-lh-t3"], pageToken) || !client)
+      return sendJson(res, { error: "Microphone access requires a connected Windows lesson card." }, 403);
+    return nativeMic(req, res, client, cors);
+  }
   if (pathname.startsWith("/api/")) return callApi(req, res, url, client);
 
   const agent = /^\/__t3\/agent\/(\w+)$/.exec(pathname)?.[1];
@@ -404,7 +411,7 @@ async function handle(req, res) {
       res.on("finish", () => process.exit(0));
       return sendJson(res, { stopped: true });
     case "/__t3/page-token": return sendJson(res, { token: pageToken });
-    case "/__t3/boot": return sendJson(res, { ...lh.readThemeBoot(), storage, files: { dir: attachments, separator: path.sep } });
+    case "/__t3/boot": return sendJson(res, { ...lh.readThemeBoot(), nativeMic: !!nativeMic, storage, files: { dir: attachments, separator: path.sep } });
     case "/__t3/attach": {
       const file = path.resolve(attachments, url.searchParams.get("path"));
       if (!file.startsWith(attachments + path.sep)) return sendJson(res, { error: "Not allowed" }, 400);

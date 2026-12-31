@@ -72,7 +72,9 @@ If the lesson is still visible, answer the question to continue. If the card say
 
 If a helper hits a usage limit, stops responding, or is canceled in T3, the lesson stays paused for background work until you turn it back on. Stopping one job inside LearnHarness stops only that job. Side questions and history summaries can still use helpers. Standalone note imports and plugins still require separate permission for each provider.
 
-**Voice.** The browser gives no microphone to a page inside a T3 card, so use "Browser panel" for dictation. T3 asks for the microphone once. Choose a speech service, or the local Parakeet model, in the LearnHarness settings.
+**Voice.** On 64-bit Windows, click **Dictate** in the lesson card. LearnHarness asks once before it uses the default Windows microphone. Choose **Yes** to remember access on this PC. Click **Stop** to transcribe or press **Esc** to discard the recording. The recorder stops when the card disconnects or after ten minutes. To revoke permission, open **Settings**, then **Providers** and **Dictation**, and click **Revoke access**.
+
+Your selected engine receives the audio. Choose a local Parakeet model to keep it on this PC. Cloud engines send audio to their provider. On other platforms, open **Browser panel** for dictation. The panel uses its own browser microphone permission on every platform.
 
 **Files.** The paperclip and drag and drop accept files, and folders with up to 2,000 files. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in `t3-files` in its data folder. Known key files and folders, such as `.env` and `.ssh`, are not copied. A single key file from such a folder is copied if you attach it by itself. If you limit file access to some folders in the settings, a lesson can still read the files you attached to it. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel. Deleting a lesson keeps the copies of its files, so delete them in `t3-files` too if you want them gone.
 

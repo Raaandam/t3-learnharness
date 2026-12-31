@@ -1,11 +1,12 @@
 "use client";
 
-import type { RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { isLocalDictationEngine, type AuthKeyStatus, type DictationEngineId } from "@/src/core";
 import { DictationLanguageSetting } from "@/components/dictation-language";
 import { DICTATION_KEY_IDS } from "@/components/dictation-engines";
 import { CustomDictationSettings, DictationEngineSetting, GroqDictationModelSetting, ParakeetDictationSettings } from "./dictation-settings";
-import { SettingsGroup } from "./controls";
+import { windowsMicrophone, microphoneUrl } from "../windows-microphone";
+import { SettingsGroup, SettingsRow } from "./controls";
 import { KeyTableRow } from "./key-table-row";
 
 const KEY_ROWS = [
@@ -18,6 +19,31 @@ export const isDictationEditor = (row: string | null) => row === CUSTOM_ROW || K
 export const dictationKeyForRow = (row: string | null) => KEY_ROWS.find(item => item.row === row)?.id;
 export const dictationEditorTrigger = (row: string) => row === CUSTOM_ROW ? "dictation-custom-editor-toggle" : `${KEY_ROWS.find(item => item.row === row)?.testid}-field`;
 export const dictationRowForEngine = (engine: DictationEngineId | null | undefined) => engine === "custom" ? CUSTOM_ROW : KEY_ROWS.find(item => item.engine === engine)?.row;
+
+function MicrophonePermission() {
+	const [allowed, setAllowed] = useState(false);
+	const [error, setError] = useState("");
+	useEffect(() => {
+		if (!windowsMicrophone()) return;
+		const controller = new AbortController();
+		void fetch(microphoneUrl, { signal: controller.signal }).then(async response => {
+			if (!response.ok) throw new Error();
+			setAllowed((await response.json()).allowed);
+		}).catch(() => { if (!controller.signal.aborted) setError("Could not check microphone access."); });
+		return () => controller.abort();
+	}, []);
+	async function revoke() {
+		try {
+			if (!(await fetch(microphoneUrl, { method: "DELETE" })).ok) throw new Error();
+			setAllowed(false);
+			setError("");
+		} catch { setError("Could not revoke microphone access."); }
+	}
+	if (!allowed && !error) return null;
+	return <SettingsRow label="Windows microphone" hint={error || "Allowed for T3 lesson cards on this PC"}>
+		{allowed && <button type="button" className="text-xs underline" onClick={revoke}>Revoke access</button>}
+	</SettingsRow>;
+}
 
 /** These are the Settings controls, also available in place during setup. */
 export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEditor, saveKey, deleteKey, engineFocus, onLocalModelReady, setup }: {
@@ -34,6 +60,7 @@ export function DictationGroup({ engine, statuses, openRow, toggleEditor, foldEd
 }) {
 	const body = <>
 		<DictationEngineSetting focusRef={engineFocus} />
+		<MicrophonePermission />
 		{statuses && KEY_ROWS.map(item => {
 			const status = statuses.find(value => value.id === item.id) ?? { id: item.id, info: null, present: false, masked: null, source: "none" as const, shadowedByEnv: false };
 			return <KeyTableRow key={item.row} visible={engine === item.engine}
