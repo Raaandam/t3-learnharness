@@ -29,13 +29,13 @@ This fork also runs LearnHarness inside [T3 Code](https://t3.codes). Codex, Clau
 On macOS or Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Raaandam/learnharness/main/integrations/t3/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Raaandam/t3-learnharness/main/integrations/t3/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/Raaandam/learnharness/main/integrations/t3/install.ps1 | iex
+irm https://raw.githubusercontent.com/Raaandam/t3-learnharness/main/integrations/t3/install.ps1 | iex
 ```
 
 Then paste the sentence it prints into a T3 thread. [What you need and how to use it](integrations/t3/README.md)

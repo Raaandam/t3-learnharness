@@ -14,16 +14,16 @@ You need:
 On macOS or Linux:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Raaandam/learnharness/main/integrations/t3/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Raaandam/t3-learnharness/main/integrations/t3/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/Raaandam/learnharness/main/integrations/t3/install.ps1 | iex
+irm https://raw.githubusercontent.com/Raaandam/t3-learnharness/main/integrations/t3/install.ps1 | iex
 ```
 
-This puts LearnHarness in the folder `learnharness` in your user folder. To choose another place, set `LEARNHARNESS_DIR` to a folder that doesn't exist yet, for example `$env:LEARNHARNESS_DIR = "D:\learnharness"` in PowerShell. Keep the folder where it is afterwards, because T3 starts LearnHarness from there.
+This puts LearnHarness in the folder `t3-learnharness` in your user folder. To choose another place, set `LEARNHARNESS_DIR` to a folder that doesn't exist yet, for example `$env:LEARNHARNESS_DIR = "D:\t3-learnharness"` in PowerShell. Keep the folder where it is afterwards, because T3 starts LearnHarness from there.
 
 It takes about six minutes. It downloads and installs LearnHarness and its five core plugins, builds the app, starts it once to test it, and prints one sentence. Paste that sentence into any T3 thread. It tells the agent to register the MCP server `learnharness`. You can also add the printed command yourself under Settings → Tools → MCP servers.
 
