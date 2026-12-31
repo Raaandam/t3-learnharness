@@ -76,7 +76,11 @@ class Session {
     }
   }
   /** Reply as the lesson agent and return its next request. */
-  async say(turn, calls, text) { await this.reply(turn.request, calls, text); return this.main(); }
+  async say(turn, calls, text) {
+    if (this.#turn === turn) this.#turn = undefined;
+    await this.reply(turn.request, calls, text);
+    return this.main();
+  }
   /** Wait for work, past any "nothing yet". */
   async next(args, name = "lesson_next") {
     const { job, ...input } = args ?? {};
@@ -367,8 +371,9 @@ export async function checkLesson(t3, chrome, shot) {
         await agent.api("/__t3/attach?path=check/" + name, { method: "POST", body: "PRIVATE" });
         assert.equal((await readFile(path.join(profile.dir, "t3-files/check", name), "utf8")).includes("PRIVATE"), copied, name);
       }
-      const read = await agent.reply(turn.request, [{ tool: "pdf", input: { path: kept, question: "What is on page 1?" } }]);
+      const read = await agent.say(turn, [{ tool: "pdf", input: { path: kept, question: "What is on page 1?" } }]);
       assert.match(read.text, /RESULT OF pdf:/);
+      const pdfJob = await agent.job("pdfReader");
       turn = read;
 
       // The card can move to T3's browser panel, where the microphone works.
@@ -383,8 +388,8 @@ export async function checkLesson(t3, chrome, shot) {
       assert.equal((await other.call("lesson_list")).lessons[0].lesson, lesson);
       const resumed = await other.main();
       assert.match(resumed.text, /You are the model inside[\s\S]*YOU, EARLIER:[\s\S]*RESULT OF quiz/);
-      assert(await other.job("pdfReader"), "the unfinished PDF follows the lesson to Codex");
-      assert((await agent.send("lesson_reply", { request: turn.request, text: "Late" })).isError);
+      assert.equal(await other.job("pdfReader"), pdfJob, "the unfinished PDF follows the lesson to Codex");
+      assert.match((await agent.call("lesson_reply", { request: turn.request, text: "Late" })).text, /nothing was saved/);
       other.reply(resumed.request, undefined, "Area grows with the square of the side.").catch(() => {}); // still waiting when the session closes
       await card.has("Area grows with the square of the side.");
       assert.deepEqual(card.events.errors, []);
@@ -499,6 +504,56 @@ export async function checkRelay() {
   relay.connect("b", "antigravity");
   relay.own("a", one);
   relay.own("b", two);
+
+  // Move an unfinished review between two threads on the same provider, then back.
+  relay.connect("peer", "codex-mcp-client");
+  for (const role of ["auditor", "extractor"]) {
+    relay.runOpened({ role, runId: role, sourceId: one });
+    const result = ask(role);
+    assert.equal((await next("a")).workers[0].job, role);
+    const stale = await next("a", role);
+    relay.own("peer", one);
+    assert.equal((await next("peer")).workers?.[0].job, role);
+    relay.own("a", one);
+    assert.throws(() => relay.read("a", stale.request, 0), /no longer/);
+    assert.match((await relay.reply("a", { request: stale.request, text: "Late", wait: 10 })).text, /nothing was saved/);
+    assert.equal((await next("a")).workers[0].job, role);
+    const fresh = await next("a", role);
+    assert.notEqual(fresh.request, stale.request);
+    await relay.reply("a", { request: fresh.request, text: "Fresh", wait: 10 });
+    assert.equal((await result).content[0].text, "Fresh");
+    relay.runClosed({ runId: role });
+  }
+
+  const disconnectWorker = relay.connect("restart", "claude-code");
+  relay.own("restart", "chat_restart");
+  relay.runOpened({ role: "extractor", runId: "restartJob", sourceId: "chat_restart" });
+  const pending = ask("restartJob");
+  assert.equal((await next("restart")).workers[0].job, "restartJob");
+  const previous = await next("restart", "restartJob");
+  disconnectWorker();
+  relay.connect("restart", "claude-code");
+  assert.equal((await next("restart")).workers[0].job, "restartJob");
+  const current = await next("restart", "restartJob");
+  assert.notEqual(current.request, previous.request);
+  assert.match((await relay.reply("restart", { request: previous.request, text: "Late", wait: 10 })).text, /nothing was saved/);
+  await relay.reply("restart", { request: current.request, text: "Current", wait: 10 });
+  assert.equal((await pending).content[0].text, "Current");
+  relay.runClosed({ runId: "restartJob" });
+
+  for (const kind of ["notes", "plugins"]) {
+    const leave = relay.connect(kind, "claude-code");
+    relay.automate(kind, kind + ":claude-code", true);
+    relay.automate("a", kind + ":codex-mcp-client", true);
+    if (kind === "notes") relay.runOpened({ role: "extractor", runId: kind, sourceId: "import" });
+    const result = relay.for(kind, () => ask(kind));
+    assert.equal((await next(kind)).workers[0].job, kind);
+    leave();
+    relay.connect(kind, "codex-mcp-client");
+    assert(!(await next(kind)).workers);
+    assert.equal((await result).stopReason, "error");
+    relay.runClosed({ runId: kind });
+  }
 
   // A history summary goes to its own lesson's thread, needs no permission and gets no advice about web searches.
   relay.runOpened({ role: "researcher", runId: "summary", sourceId: one, foreground: true });
@@ -698,7 +753,7 @@ export async function checkRelay() {
   assert.equal((await old.next("x", { wait: 20 })).workers[0].job, "summary");
   const { request } = await old.next("x", { job: "summary", wait: 20 });
   old.own("y", one);
-  await assert.rejects(old.reply("x", { request, text: "Late", wait: 20 }), /another T3 thread/);
+  assert.match((await old.reply("x", { request, text: "Late", wait: 20 })).text, /nothing was saved/);
   assert.equal((await old.next("y", { wait: 20 })).workers[0].job, "summary");
   // The same while the helper waits for its tool. It doesn't take the job back.
   const waits = old.reply("y", { request: (await old.next("y", { job: "summary", wait: 20 })).request, calls: [{ tool: "work", input: {} }], wait: 5000 });

@@ -66,7 +66,7 @@ Answer questions, practise and review your knowledge graph in the app. The tutor
 
 If the lesson is still visible, answer the question to continue. If the card says the lesson is paused, click **Resume lesson** and confirm the message in T3. The card reconnects to your saved lesson. In the browser panel, send "continue" in the original thread.
 
-**Shared knowledge graph.** All threads and projects using the same LearnHarness data folder can read and update one graph. You can continue a lesson with another model or provider. The new provider can receive lesson history and unfinished work, including graph updates. A pending review can delay other graph updates. Reopen the lesson named in the bar to finish the review.
+**Shared knowledge graph.** All threads and projects using the same LearnHarness data folder can read and update one graph. You can continue a lesson with another model or provider. The new provider can receive lesson history and unfinished work, including graph updates. If a pending review delays other updates, send "continue" in the original thread or ask the agent in another thread to resume the lesson named in the bar. Viewing the lesson alone leaves a connected thread in charge.
 
 **Background work is on by default** for new and existing lessons. Helper agents update the graph, research questions, make figures and demos, and read PDFs as needed. They use your provider's subscription. Clear "Background work in this lesson" to turn them off for that lesson. The setting follows the lesson across threads and providers. Updating restores work that an older version paused solely because you changed providers.
 

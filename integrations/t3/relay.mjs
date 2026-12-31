@@ -172,20 +172,12 @@ export class Relay {
   own(client, key) {
     this.#last = client;
     if (!key) return;
-    const moved = this.#owners.get(key) !== client;
-    let reclaimed = false;
+    if (this.#owners.get(key) === client) return;
     for (const lane of this.#lanes.values()) {
-      if (lane.key !== key || lane.kind === "main" || !lane.client || lane.client === client) continue;
-      // A running helper can finish in the old thread if the provider is unchanged.
-      if (!lane.foreground && this.#names.get(lane.client) === this.#names.get(client)) continue;
-      if (!moved && lane.issued) continue;
-      Object.assign(lane, { client: undefined, issued: false, seen: [] });
-      reclaimed = true;
+      if (lane.key === key && lane.client && lane.client !== client) this.#restart(lane);
     }
-    if (moved) {
-      this.#owners.set(key, client);
-      this.#save();
-    } else if (reclaimed) this.#changed();
+    this.#owners.set(key, client);
+    this.#save();
   }
   /** Showing a lesson leaves a connected owner in charge. */
   show(client, key) {
@@ -246,7 +238,7 @@ export class Relay {
     }
     if (changed) {
       for (const lane of [...this.#lanes.values()].filter(ofThread)) {
-        if (lane.shared && (lane.issued || lane.role === "auditor")) this.#halt(lane, "This T3 thread changed its provider.");
+        if (lane.shared && (lane.started || lane.role === "auditor")) this.#halt(lane, "This T3 thread changed its provider.");
         else this.#restart(lane);
       }
       Object.assign(agent, { lesson: undefined, idleSince: undefined });
@@ -264,6 +256,9 @@ export class Relay {
   }
 
   #restart(lane) {
+    // Keep the pending promise, but invalidate replies and pages from the old session.
+    if (lane.request) lane.request.id = randomUUID();
+    lane.output = undefined;
     lane.client = undefined;
     lane.issued = false;
     lane.seen = [];
@@ -314,8 +309,9 @@ export class Relay {
 
   async reply(client, { request, text = "", calls = [], wait, signal }) {
     const lane = [...this.#lanes.values()].find(l => l.request?.id === request);
-    if (!lane) return { text: "That request was stopped, so nothing was saved. The lesson agent calls lesson_next now. A helper ends its task." };
+    if (!lane || (lane.kind !== "main" && !lane.issued)) return { text: "That request was stopped, so nothing was saved. The lesson agent calls lesson_next now. A helper ends its task." };
     if (this.#clientOf(lane) !== client) throw new Error("This request belongs to another T3 thread.");
+    if (lane.client !== client) throw new Error("This request has not been delivered to this thread.");
     if (!text.trim() && !calls.length) throw new Error("Send text, calls or both.");
     const tools = new Set(getCurrentTools(lane.request.messages).map(t => t.name));
     const unknown = calls.find(call => !tools.has(call.tool));
@@ -331,7 +327,7 @@ export class Relay {
 
   read(client, request, offset) {
     const lane = [...this.#lanes.values()].find(l => l.request?.id === request && this.#clientOf(l) === client);
-    if (!lane?.output) throw new Error("This request no longer needs an answer.");
+    if (!lane?.output || lane.client !== client || (lane.kind !== "main" && !lane.issued)) throw new Error("This request no longer needs an answer.");
     lane.touched = Date.now();
     return { request, text: this.#page(client, lane, offset) };
   }
@@ -359,7 +355,7 @@ export class Relay {
     }
     const jobs = this.#startable(client);
     if (jobs.length) {
-      for (const lane of jobs) Object.assign(lane, { issued: true, client, touched: Date.now() });
+      for (const lane of jobs) Object.assign(lane, { started: true, issued: true, client, touched: Date.now() });
       return { workers: jobs.map(({ id, role, kind, foreground }) => ({ job: id, kind: kind === "side" ? "side question" : foreground ? "history summary" : role ?? "plugin",
         prompt: "You are a LearnHarness helper. Call the LearnHarness MCP tool lesson_next with job " + id +
           ". Follow what it returns and answer with lesson_reply until a result says the job is complete. Then reply DONE. " +
@@ -426,7 +422,7 @@ export class Relay {
     if (this.#clientOf(lane) !== client) throw new Error("This job belongs to another T3 thread. End your task now.");
     if (lane.stopped || !this.#allowed(lane)) throw new Error("The learner turned background work off. End your task now.");
     if (lane.client !== client) Object.assign(lane, { client, seen: [] });
-    Object.assign(lane, { issued: true, touched: Date.now() });
+    Object.assign(lane, { started: true, issued: true, touched: Date.now() });
     return lane;
   }
   #agent(client) {
