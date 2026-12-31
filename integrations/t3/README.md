@@ -31,7 +31,7 @@ Then start a **new** thread in any project and write, for example:
 npm run t3:setup -- --import
 ```
 
-This copies the lessons, knowledge graph, settings and plugins of an installed LearnHarness into the T3 version. The original stays as it is. Keys and sign-ins are not copied, also not those of plugins. If LearnHarness keeps its data somewhere else, put the folder after `--import`. Import before your first lesson in T3 if you can: the copy replaces the lessons you already have in T3 and doesn't merge the two. Setup keeps the replaced ones in a folder next to it and prints its name.
+This copies the lessons, knowledge graph, settings and plugins of an installed LearnHarness into the T3 version. The original stays as it is. The files in which LearnHarness and its core plugins keep keys and sign-ins are not copied. A community plugin can keep a key in another file, so look at its data first if you use one. If LearnHarness keeps its data somewhere else, put the folder after `--import`. Import before your first lesson in T3 if you can: the copy replaces the lessons you already have in T3 and doesn't merge the two. Setup keeps the replaced ones in a folder next to it and prints its name.
 
 ### Update
 

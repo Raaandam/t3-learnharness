@@ -61,12 +61,13 @@
     draw();
   }
   function draw() {
+    if (!app) return;
     const { status: { state: agent, since, ready: [waiting], held, automation, shared, blocked, agent: name }, lesson } = state;
     const away = agent === "away" && waiting;
     const slow = agent === "working" && waiting && Date.now() - since > 90000;
     clearTimeout(timer);
     // Ask T3 once per request. T3 shows its own confirmation.
-    if (!panel && away && asked !== waiting) timer = setTimeout(() => { asked = waiting; wake(); }, 1500);
+    if (!panel && away && asked !== waiting) timer = setTimeout(() => { asked = waiting; ask({ learnharness: "wake", id: waiting }); }, 1500);
     else if (agent === "working" && waiting && !slow) timer = setTimeout(draw, Math.max(1000, since + 90100 - Date.now()));
     // One choice per lesson. Outside a lesson, the ones for imported notes and plugins, once they were used.
     const choices = lesson ? [[lesson, "in this lesson"]] : shared.filter(([key]) => automation[key]);
@@ -107,7 +108,10 @@
     let saved = JSON.parse(sessionStorage.getItem("learnharness"));
     if (saved?.place.card !== code) {
       const { error, token, client, path } = await (await fetch("/__t3/panel", { method: "POST", body: JSON.stringify({ code }) })).json();
-      if (error) throw new Error(error);
+      if (error) {
+        sessionStorage.removeItem("learnharness");
+        throw new Error(error);
+      }
       saved = { token, client, place: { card: code, path } };
       sessionStorage.setItem("learnharness", JSON.stringify(saved));
     }
@@ -140,6 +144,7 @@
       }
       if (data?.learnharness === "started") started = true;
       else if (data?.learnharness === "failed") reload();
+      else if (data?.learnharness === "wake") wake();
       else if (data?.learnharness === "status") { state = data; Object.assign(document.body.style, data.style); draw(); }
       else if (["open", "download"].includes(data?.learnharness)) act(data.learnharness, data);
       return;

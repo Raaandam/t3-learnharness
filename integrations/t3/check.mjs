@@ -569,6 +569,7 @@ export async function checkRelay() {
   await delay(20);
   assert(!(await old.next("y", { wait: 20 })).workers);
   assert.equal((await old.next("x", { wait: 20 })).workers[0].job, "moved");
+  assert.deepEqual([old.claim("x", "1"), old.claim("x", "1"), old.claim("y", "1"), old.claim("x", "2")], [true, false, true, true], "one card per thread asks T3 to continue");
   // An answer that the original refuses doesn't move the lesson and stops nothing. An accepted one does.
   await old.for("y", async () => ({ ok: false }), one);
   assert(old.status("x").automation[one].on);
@@ -885,7 +886,7 @@ export async function checkSettings(t3, chrome) {
     // Key files of a desktop app beside it and T3's own secrets stay closed without any limit too.
     await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: false, folders: [] } } });
     void say(agent, lesson, { type: "text", text: "Go on." });
-    const t3Home = process.env.T3CODE_HOME || path.join(homedir(), ".t3");
+    const t3Home = path.join(homedir(), ".t3");
     const keys = await agent.reply((await agent.next()).request, [fileURLToPath(new URL("../../auth.json", import.meta.url)), path.join(t3Home, "userdata/secrets/none"), path.join(t3Home, "userdata/attachments/none")]
       .map(file => ({ tool: "read", input: { path: file } })));
     assert.deepEqual(keys.text.split("RESULT OF read").slice(1).map(text => text.includes("protected location")), [true, true, false]);

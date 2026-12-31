@@ -25,6 +25,15 @@ export async function isHost({ port, token }) {
   return (await res.json().catch(error => { if (error.name === "TimeoutError") throw error; return {}; })).proof === createHmac("sha256", token).update("hello " + nonce).digest("hex");
 }
 
+/** Whether the server that a data folder names runs on another port. Two servers would overwrite each other's lessons. */
+export async function runsElsewhere(host, port) {
+  if (!host.port || host.port === port) return false;
+  return isHost(host).catch(error => {
+    if (error.name !== "TimeoutError") return false;
+    try { return process.kill(host.pid, 0); } catch { return false; } // it still starts, or another program has its port
+  });
+}
+
 /** Run host.mjs in the background. The caller waits until it answers. */
 export async function startHost(dataDir, port) {
   const args = [path.resolve(dataDir), String(port)];

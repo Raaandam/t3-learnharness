@@ -1,7 +1,7 @@
 // Installs LearnHarness for T3 Code. Run it with npm run t3:setup, again after every update.
 // With --import it also copies the data of an existing LearnHarness. The original stays as it is.
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -87,6 +87,9 @@ function importData(given) {
   mkdirSync(path.dirname(profile), { recursive: true });
   const target = path.join(realpathSync(path.dirname(profile)), path.basename(profile));
   const inside = (dir, parent) => !/^\.\.($|[\\/])/.test(path.relative(parent, dir)) && !path.isAbsolute(path.relative(parent, dir));
+  // Without its settings file, a limit on file access would be gone.
+  const settings = path.join(from, "settings.json");
+  if (lstatSync(settings, { throwIfNoEntry: false }) && !existsSync(settings)) throw new Error(settings + " is a link that leads nowhere. Repair or remove it, then run this again.");
   if (inside(from, target) || inside(target, from)) throw new Error("T3 already uses this folder, or one is inside the other.");
   const copy = mkdtempSync(profile + "-import-");
   try { copyData(from, copy); } catch (error) { rmSync(copy, { recursive: true, force: true }); throw error; }
@@ -125,6 +128,7 @@ function copyData(from, copy) {
     delete chat.settings.thinkingLevel;
     writeFileSync(file, JSON.stringify(chat));
   }
+  writeFileSync(path.join(copy, "t3-imported.json"), JSON.stringify({ from })); // its keys stay closed to lessons
   console.log("Copied " + lessons + " lessons from " + from);
 }
 

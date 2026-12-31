@@ -164,7 +164,14 @@ const desktop = {
 
 let boot, response;
 try {
-  response = await fetch("/__t3/boot").catch(() => { name = undefined; return fetch("/__t3/boot"); }); // a browser without such names
+  response = await fetch("/__t3/boot").catch(async () => {
+    const own = name;
+    name = undefined;
+    const answer = await fetch("/__t3/boot");
+    // Either this browser has no such names, or the network just changed.
+    name = await nativeFetch("http://" + own + ":" + location.port + "/__t3/hello").then(() => own, () => undefined);
+    return answer;
+  });
   if (response.ok) boot = await response.json();
 } catch { /* the browser dropped it */ }
 if (!boot) tell({ learnharness: response?.ok === false ? "lost" : "failed" });

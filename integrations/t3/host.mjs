@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { register } from "tsx/esm/api";
 import { readRecord, Relay } from "./relay.mjs";
+import { runsElsewhere } from "./start.mjs";
 
 const [dataDir, port] = [path.resolve(process.argv[2]), Number(process.argv[3])];
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -35,7 +36,8 @@ let ready;
 const started = new Promise(resolve => { ready = resolve; });
 // A browser can use either address for the names of the cards, so no other program may have one of them.
 for (const address of ["127.0.0.1", "::1"]) {
-  const server = http.createServer((req, res) => void started.then(() => handle(req, res)).catch(error => {
+  // The address of a new lesson holds its topic, which can be long.
+  const server = http.createServer({ maxHeaderSize: 256 * 1024 }, (req, res) => void started.then(() => handle(req, res)).catch(error => {
     console.error(req.method, req.url.split("?")[0], error);
     if (!res.headersSent) res.writeHead(500, cors);
     res.end();
@@ -50,10 +52,15 @@ for (const address of ["127.0.0.1", "::1"]) {
 
 // T3 sessions use this token, also after a restart. Cards and panels get one that ends with this process.
 const hostFile = path.join(dataDir, "t3-host.json");
-let token;
-try { ({ token } = JSON.parse(readFileSync(hostFile, "utf8"))); } catch { /* first start */ }
-if (!/^[0-9a-f]{64}$/.test(token)) token = randomBytes(32).toString("hex");
+const last = readRecord(hostFile);
+if (await runsElsewhere(last, port)) {
+  console.error("LearnHarness already runs with this data on port " + last.port + ".");
+  process.exit(0);
+}
+const token = /^[0-9a-f]{64}$/.test(last.token) ? last.token : randomBytes(32).toString("hex");
 const pageToken = randomBytes(32).toString("hex");
+writeFileSync(hostFile + ".tmp", JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
+renameSync(hostFile + ".tmp", hostFile);
 register({ tsconfig: path.join(root, "tsconfig.json") });
 const { installT3Host, T3_MODEL, T3_PROVIDER } = await import("../../src/agent/t3.ts");
 let lh;
@@ -129,12 +136,14 @@ const api = router(files.map(file => [path.posix.dirname(file).slice("app".lengt
 const page = router(Object.entries(pages));
 
 // The original keeps lessons away from its own key files. Here that covers this data folder, so add the ones
-// of the desktop app, of a copy of the repository and of the T3 lessons that an import replaced.
+// of the desktop app, of a copy of the repository, of the usual T3 folder, of the T3 lessons that an import replaced
+// and of the folders that imports came from.
 const apps = process.platform === "win32" ? process.env.APPDATA ?? path.join(homedir(), "AppData/Roaming") : process.platform === "darwin"
   ? path.join(homedir(), "Library/Application Support") : process.env.XDG_CONFIG_HOME ?? path.join(homedir(), ".config");
 const real = file => { try { return realpathSync(file); } catch { return file; } };
 const replaced = readdirSync(path.dirname(dataDir)).filter(name => name.startsWith(path.basename(dataDir) + "-before-import-")).map(name => path.join(path.dirname(dataDir), name));
-for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")].map(dir => [dir, path.join(dir, "data")]), ...replaced.map(dir => [dir, dir])]) {
+for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")].map(dir => [dir, path.join(dir, "data")]), ...[path.join(root, "integrations/t3/data/app"), ...replaced].map(dir => [dir, dir]),
+  ...[dataDir, ...replaced].map(dir => readRecord(path.join(dir, "t3-imported.json")).from).filter(Boolean).flatMap(from => [[from, from], [path.dirname(from), from]])]) {
   // The folder, its data and each file can be links.
   for (const place of new Set([dir, real(dir)])) otherProfiles.push({ authFile: path.join(place, "auth.json"), data: place === dir ? data : real(data) }, { authFile: path.join(place, "auth.json"), data: real(data) });
   for (const file of credentialFiles(path.join(dir, "auth.json"))) if (real(file) !== file) otherPrivate.push({ folder: real(file) });
@@ -396,6 +405,7 @@ async function handle(req, res) {
       renameSync(storageFile + ".tmp", storageFile);
       return sendJson(res, {});
     }
+    case "/__t3/wake": return sendJson(res, { first: relay.claim(client, (await jsonOf(req)).id) });
     case "/__t3/background": {
       const { key, on } = await jsonOf(req);
       relay.automate(client, key, on === true);
@@ -424,6 +434,4 @@ async function handle(req, res) {
   }
 }
 
-writeFileSync(hostFile + ".tmp", JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
-renameSync(hostFile + ".tmp", hostFile);
 ready();

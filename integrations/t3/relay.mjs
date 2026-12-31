@@ -72,6 +72,7 @@ export class Relay {
   #owners = new Map(); // lesson -> client. Saved, because LearnHarness resumes unfinished work of every lesson after a restart.
   #origin = new AsyncLocalStorage(); // the client whose card or panel made the current call
   #last; // the client the learner used last
+  #asked = new Map(); // client -> the request for which a card asked T3 to continue
   #runs = new Map(); // run id -> background run
   #lanes = new Map(); // one conversation with one agent
   #automation = {};
@@ -182,6 +183,12 @@ export class Relay {
   note(client, text) {
     this.#notes.set(client, { id: randomUUID(), text });
     this.#changed();
+  }
+  /** A thread can show several cards. Only the first one asks T3 to continue, once per request. */
+  claim(client, id) {
+    const first = this.#asked.get(client) !== id;
+    this.#asked.set(client, id);
+    return first;
   }
   automate(client, key, on) {
     if (on && /^chat_/.test(key)) this.own(client, key); // the helpers start in the thread where the learner allowed them

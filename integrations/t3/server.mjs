@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { isHost, startHost } from "./start.mjs";
+import { isHost, runsElsewhere, startHost } from "./start.mjs";
 
 const here = file => fileURLToPath(new URL(file, import.meta.url));
 const dataDir = process.env.LH_T3_DATA_DIR ?? here("./data/app");
@@ -44,7 +44,8 @@ async function textOf(res) {
 }
 async function join() {
   const host = JSON.parse(await readFile(path.join(dataDir, "t3-host.json"), "utf8"));
-  if (host.port !== port) throw new Error("The running LearnHarness server uses another port.");
+  if (await runsElsewhere(host, port)) throw Object.assign(new Error("LearnHarness already runs on port " + host.port + ". Close the T3 threads that use it and wait a minute, or set LH_T3_PORT back to " + host.port + "."), { final: true });
+  if (host.port !== port) throw new Error("No LearnHarness server runs on this port yet.");
   if (!await isHost(host)) throw new Error("Port " + port + " is used by another program, or by another or an earlier LearnHarness. In that case close its T3 threads, wait a minute and run npm run t3:setup.");
   const res = await request(host, "/__t3/session?name=" + encodeURIComponent(agentName()));
   if (res.statusCode !== 200) { res.destroy(); throw new Error("LearnHarness refused this session."); }
@@ -54,11 +55,12 @@ async function join() {
 }
 let session;
 const connect = () => session ??= (async () => {
-  try { return await join(); } catch { /* not running yet */ }
+  try { return await join(); } catch (error) { if (error.final) throw error; } // otherwise it is not running yet
   await startHost(dataDir, port);
   for (const deadline = Date.now() + 60_000; ;) {
     await new Promise(resolve => setTimeout(resolve, 250));
     try { return await join(); } catch (error) {
+      if (error.final) throw error;
       if (Date.now() > deadline) throw new Error("LearnHarness could not start. See " + path.join(dataDir, "t3-host.log") + ". " + error.message);
     }
   }
