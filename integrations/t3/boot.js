@@ -142,6 +142,7 @@ addEventListener("drop", event => {
     const entry = item.webkitGetAsEntry?.();
     if (entry?.isDirectory) dropped.set(entry.name, entry);
   }
+  setTimeout(() => dropped.clear()); // the original asks for the paths during this event
 }, true);
 const desktop = {
   expandWindow() {},
@@ -167,13 +168,17 @@ const desktop = {
 
 let boot, response;
 try {
-  const first = fetch("/__t3/boot").then(res => { if (!res.ok && res.status !== 403) throw new Error("Something between answered."); return res; });
+  // A proxy can answer with a page of its own.
+  const first = fetch("/__t3/boot").then(async res => {
+    if (res.status !== 403 && !(await res.clone().json()).theme) throw new Error("Something else answered.");
+    return res;
+  });
   response = await first.catch(async () => {
     const own = name;
     name = undefined;
     const answer = await fetch("/__t3/boot");
     // Either this browser has no such names, or the network just changed.
-    name = await nativeFetch("http://" + own + ":" + location.port + "/__t3/hello").then(res => res.ok ? own : undefined, () => undefined);
+    name = await nativeFetch("http://" + own + ":" + location.port + "/__t3/hello").then(res => res.json()).then(({ proof }) => proof && own).catch(() => undefined);
     return answer;
   });
   if (response.ok) boot = await response.json();

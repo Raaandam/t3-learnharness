@@ -11,7 +11,7 @@ import { isHost } from "./start.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const data = fileURLToPath(new URL("./data/", import.meta.url));
 const profile = path.resolve(process.env.LH_T3_DATA_DIR ?? path.join(data, "app"));
-const NODE = "26.15.1", MIN_NODE = [22, 19];
+const NODE = "26.15.1";
 const npm = process.env.npm_execpath;
 
 function run(command, args, env = process.env) {
@@ -21,8 +21,8 @@ function run(command, args, env = process.env) {
 
 /** Node for T3 to run. A newer one is added inside this folder when this PC's is too old. */
 function findNode() {
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  if (major > MIN_NODE[0] || major === MIN_NODE[0] && minor >= MIN_NODE[1]) return realpathSync(process.execPath);
+  // The search through saved lessons needs this. Node has it since 24.10.
+  if (process.getBuiltinModule?.("node:sqlite")?.DatabaseSync.prototype.setAuthorizer) return realpathSync(process.execPath);
   const platform = (process.platform === "win32" ? "win" : process.platform) + "-" + process.arch;
   const name = platform === "darwin-arm64" ? "node-bin-darwin-arm64" : "node-" + platform; // npm's own names
   const dir = path.join(data, "node");
@@ -92,13 +92,13 @@ async function importData(given) {
   if (lstatSync(settings, { throwIfNoEntry: false }) && !existsSync(settings)) throw new Error(settings + " is a link that leads nowhere. Repair or remove it, then run this again.");
   if (inside(from, target) || inside(target, from)) throw new Error("T3 already uses this folder, or one is inside the other.");
   const copy = mkdtempSync(profile + "-import-");
-  const old = existsSync(profile) && profile + "-before-import-" + Date.now();
-  let moved;
+  let old, moved;
   try {
     copyData(from, copy);
     // The keys beside this folder stay closed to lessons, also when it is a link.
     writeFileSync(path.join(copy, "t3-imported.json"), JSON.stringify({ from: [...new Set([named, from])] }));
     await stopHost(); // T3 can have started it again meanwhile
+    old = existsSync(profile) && profile + "-before-import-" + Date.now();
     if (old) renameSync(profile, old);
     moved = old;
     renameSync(copy, profile);

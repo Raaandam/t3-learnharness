@@ -52,13 +52,15 @@ for (const address of ["127.0.0.1", "::1"]) {
 
 // T3 sessions use this token, also after a restart. Cards and panels get one that ends with this process.
 const hostFile = path.join(dataDir, "t3-host.json");
-const last = readRecord(hostFile);
 // Two servers on different ports would overwrite each other's lessons. This lock ends with the process, also after a crash.
 const lock = new DatabaseSync(path.join(dataDir, "t3-lock.sqlite"), { timeout: 2000 });
-try { lock.exec("BEGIN EXCLUSIVE"); } catch {
+try { lock.exec("BEGIN EXCLUSIVE"); } catch (error) {
+  if (error.errcode !== 5) throw error; // 5: another process has it
   console.error("LearnHarness already runs with this data on port " + readRecord(hostFile).port + ".");
   process.exit(0);
 }
+process.on("exit", () => lock.close()); // without a use, Node would clean the lock up soon
+const last = readRecord(hostFile);
 const token = /^[0-9a-f]{64}$/.test(last.token) ? last.token : randomBytes(32).toString("hex");
 const pageToken = randomBytes(32).toString("hex");
 writeFileSync(hostFile + ".tmp", JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
@@ -299,8 +301,15 @@ const agentCalls = {
     return { ...place, panel: panelLink(client, place.path) };
   },
   lessons(client, { offset = 0 }) {
-    const all = lh.listChats(), end = offset + 50;
-    return { lessons: all.slice(offset, end).map(({ id, title, kind }) => ({ lesson: id, title, mode: kind ?? "teach" })), ...(all.length > end ? { older: "Call lesson_list with offset " + end + "." } : {}) };
+    const lessons = [], rest = lh.listChats().slice(offset);
+    // Antigravity moves a result above 10,240 bytes to a file.
+    let room = 9000;
+    for (const { id, title, kind } of rest.slice(0, 50)) {
+      const entry = { lesson: id, title: title.slice(0, 200), mode: kind ?? "teach" };
+      if ((room -= Buffer.byteLength(JSON.stringify(entry))) < 0) break;
+      lessons.push(entry);
+    }
+    return { lessons, ...(rest.length > lessons.length ? { older: "Call lesson_list with offset " + (offset + lessons.length) + "." } : {}) };
   },
 };
 

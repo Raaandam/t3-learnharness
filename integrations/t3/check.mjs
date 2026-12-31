@@ -7,6 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
@@ -785,9 +786,10 @@ export async function checkGraph(t3, chrome) {
     let turn = await agent.next();
     assert.match(turn.text, /Doubling a square's side quadruples its area/);
     for (const name of ["problem", "conclude", "list_propositions", "query_sessions", "grep_sessions"]) assert.match(turn.text, new RegExp("\\n" + name + ": "));
-    turn = await agent.next({ request: turn.request, calls: [{ tool: "grep_sessions", input: { pattern: "area" } }, { tool: "list_sessions", input: {} }] }, "lesson_reply"); // a search starts its own process
+    turn = await agent.next({ request: turn.request, calls: [{ tool: "grep_sessions", input: { pattern: "area" } }, { tool: "list_sessions", input: {} }, { tool: "query_sessions", input: { sql: "SELECT kind || ':' || title AS found FROM sessions" } }] }, "lesson_reply"); // a search starts its own process
     assert.match(turn.text, /RESULT OF grep_sessions:/);
     assert.match(turn.text, /RESULT OF list_sessions:[\s\S]*area/);
+    assert.match(turn.text, /RESULT OF query_sessions:[\s\S]*practice:Practise area/);
     turn = await agent.reply(turn.request, [{ tool: "problem", input: { statement: "A side goes from 2 to 6. How does the area change?", mode: "composition", modelSolution: "SOLUTION nine times" } }]);
     assert.doesNotMatch(turn.text, /RESULT OF problem \(error\)/, turn.text);
     const problem = await lastCall(agent, id, "problem");
@@ -909,6 +911,8 @@ export async function checkSettings(t3, chrome) {
       .map(file => ({ tool: "read", input: { path: file } })));
     assert.deepEqual(keys.text.split("RESULT OF read").slice(1).map(text => text.includes("protected location")), [true, true, false]);
     await agent.reply(keys.request, undefined, "I can't.");
+    // The server still holds its data folder after all this.
+    assert.throws(() => new DatabaseSync(path.join(profile.dir, "t3-lock.sqlite")).exec("BEGIN EXCLUSIVE"), /locked/);
     console.log("Settings: blocked keys and providers, prompt override, five plugins, their worker and their actions, and file access passed.");
   });
 }

@@ -7,7 +7,7 @@ Learn with the original LearnHarness app inside a T3 Code conversation. The agen
 You need:
 
 - T3 Code, with at least one of Codex, Claude Code or Antigravity signed in
-- Git and Node.js 20 or newer with npm. If your Node is older than 22.19, setup adds a private copy of Node 26 inside this folder.
+- Git and Node.js 20 or newer with npm. If your Node is older than 24.10, setup adds a private copy of Node 26 inside this folder.
 - About 3 GB of free disk space, on a drive where this folder can stay
 - Optional: Chrome, Edge or Chromium, so that the agent can test the demos it builds
 

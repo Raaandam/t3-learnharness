@@ -53,7 +53,7 @@ function CardBar() {
     const choose = ({ source, data }) => {
       if (source !== parent) return;
       if (data?.learnharness === "background") void post("/__t3/background", { key: data.key, on: data.on });
-      if (data?.learnharness === "wake") void post("/__t3/wake", { id: data.id }).then(res => res?.json()).then(answer => { if (answer?.first) tell({ learnharness: "wake" }); });
+      if (data?.learnharness === "wake") void post("/__t3/wake", { id: data.id }).then(res => res?.ok ? res.json() : undefined).then(answer => { if (answer?.first) tell({ learnharness: "wake" }); });
       if (data?.learnharness === "panel") void post("/__t3/to-panel", { path: at.current });
     };
     addEventListener("message", choose);
