@@ -107,11 +107,16 @@ export const otherProfiles: { authFile: string; data: string }[] = [];
 /** Private folders of the program around LearnHarness, except the learner's own files in them. */
 export const otherPrivate: { folder: string; except?: string }[] = [];
 
-/** The T3 version keeps its profiles in this folder of a checkout, and the desktop app can see them too. */
-const T3_PROFILE = /^.*[\\/]integrations[\\/]t3[\\/]data[\\/][^\\/]+(?=[\\/])/i;
-
 export function credentialFiles(authFile: string): string[] {
 	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ path.dirname(authFile), name))];
+}
+
+/** A folder with t3-host.json is a profile of the T3 version. Its keys stay closed in the normal app too, wherever the learner keeps it. */
+function t3Profiles(file: string): typeof otherProfiles {
+	// Keys are in the profile itself or in the data folder of a plugin, two or three levels below.
+	return ["", "../..", "../../.."].map((up) => path.join(path.dirname(file), up))
+		.filter((data) => fsSync.existsSync(/* turbopackIgnore: true */ path.join(data, "t3-host.json")))
+		.map((data) => ({ authFile: path.join(data, "auth.json"), data }));
 }
 
 function isCredentialTemp(absolute: string, directory: string, authBasename: string): boolean {
@@ -128,7 +133,6 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
  *  Only credentials are app-private denials: learning data remains readable. */
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
 	const file = comparisonPath(absolute);
-	const t3 = T3_PROFILE.exec(file)?.[0];
 	return ENV_FILE.test(path.basename(file)) ||
 		/^t3-host\.json/i.test(path.basename(file)) || // the access token of the local T3 server
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
@@ -136,7 +140,7 @@ export function isSensitivePath(absolute: string, home: string = os.homedir(), a
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile))) ||
 		isPluginCredential(file, PATHS.data) ||
 		otherPrivate.some(({ folder, except }) => isWithin(file, folder) && !(except && isWithin(file, except))) ||
-		/(auth|credentials)\.json/i.test(path.basename(file)) && [...otherProfiles, ...(t3 ? [{ authFile: path.join(t3, "auth.json"), data: t3 }] : [])].some((other) => credentialFiles(other.authFile).some((p) => isWithin(file, p)) || isPluginCredential(file, other.data) ||
+		/(auth|credentials)\.json/i.test(path.basename(file)) && [...otherProfiles, ...t3Profiles(file)].some((other) => credentialFiles(other.authFile).some((p) => isWithin(file, p)) || isPluginCredential(file, other.data) ||
 			isCredentialTemp(file, path.dirname(other.authFile), path.basename(comparisonPath(other.authFile))));
 }
 

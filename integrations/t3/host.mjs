@@ -157,7 +157,7 @@ for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(
 // T3's own state holds secrets too. The files that the learner attached in T3 stay readable.
 const t3Homes = [path.join(homedir(), ".t3"), path.resolve((process.env.T3CODE_HOME ?? "").trim().replace(/^~(?=$|[\\/])/, homedir()) || path.join(homedir(), ".t3"))];
 for (const state of t3Homes.flatMap(home => ["userdata", "dev"].map(name => path.join(home, name))))
-  otherPrivate.push({ folder: state, except: path.join(state, "attachments") }, { folder: real(state), except: real(path.join(state, "attachments")) });
+  otherPrivate.push({ folder: state, except: path.join(state, "attachments") }, { folder: real(state), except: path.join(real(state), "attachments") });
 
 // On macOS and Linux, reading the lock file in this process would end the lock.
 otherPrivate.push({ folder: lockFile }, { folder: real(lockFile) });

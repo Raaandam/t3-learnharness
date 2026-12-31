@@ -9,9 +9,10 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const tests = [
   "compaction", "compaction-service", "compaction-reasoning", "worker-request-admission", "background-capture",
   "golden-fixtures", "session-core", "side-chat", "extraction", "probe-done", "prompt-overrides",
-  "model-catalog", "settings-resolution", "file-access", "plugin-credential-access", "plugin-inference", "plugin-agents", "plugin-workers",
+  "model-catalog", "settings-resolution", "file-access", "fs-tools", "plugin-credential-access", "plugin-inference", "plugin-agents", "plugin-workers",
 ].map(name => "tests/" + name + ".test.ts");
 tests.push("tests/settings-dialog-interaction.test.tsx");
+if (process.platform !== "win32") tests.push("tests/source-access.test.ts"); // Windows only lets developers create its links
 
 const GROUPS = 3;
 const scratch = mkdtempSync(join(tmpdir(), "learnharness-tests-"));

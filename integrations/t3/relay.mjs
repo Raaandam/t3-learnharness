@@ -146,7 +146,7 @@ export class Relay {
       if (refused) return reject(new Error(refused));
       const request = { id: randomUUID(), messages };
       const settle = finish => value => {
-        if (lane.request === request) lane.request = undefined;
+        if (lane.request === request) lane.request = lane.output = undefined;
         options?.signal?.removeEventListener("abort", abort);
         finish(value);
         this.#changed();
@@ -169,15 +169,19 @@ export class Relay {
     if (this.#owners.get(key) !== client) {
       this.#owners.set(key, client);
       // The lesson waits for these, so they move with it, also when a helper of the other thread has them.
-      for (const lane of this.#lanes.values()) if (lane.key === key && lane.kind !== "main" && lane.foreground) Object.assign(lane, { client: undefined, issued: false, seen: [] });
+      for (const lane of this.#lanes.values()) if (lane.key === key && lane.kind !== "main" && lane.foreground && lane.client !== client) Object.assign(lane, { client: undefined, issued: false, seen: [] });
       this.#save();
     }
     this.#suits(key, client);
   }
   /** A card or panel shows this lesson. Only looking never takes it from a thread that is there or from another provider. */
   show(client, key) {
+    if (this.#clients.has(this.#owners.get(key))) return;
     const choice = this.#automation[key];
-    if (!this.#clients.has(this.#owners.get(key)) && !(choice?.on && choice.provider && choice.provider !== this.#names.get(client))) this.own(client, key);
+    if (!(choice?.on && choice.provider && choice.provider !== this.#names.get(client))) return this.own(client, key);
+    // The lesson takes no message before its history summary is done, so this thread can do that already. The choice stays as it is.
+    for (const lane of this.#lanes.values()) if (lane.key === key && lane.kind === "worker" && lane.foreground && !lane.issued) lane.client = client;
+    this.#changed();
   }
   /** Ask this thread's agent to do something outside the lesson. */
   note(client, text) {
@@ -321,12 +325,17 @@ export class Relay {
 
   /** A worker could not finish. */
   stop(client, job, reason, detail) {
-    const lane = this.#lane(client, job);
+    const lane = this.#lanes.get(job);
+    const saved = { text: "Saved. Call lesson_next." };
+    // The lesson's agent reports this, so it must go on. Another report, the learner or the time limit can have stopped the job before.
+    if (!lane || lane.kind === "main" || lane.stopped) return saved;
+    if (this.#clientOf(lane) !== client) throw new Error("This job belongs to another T3 thread. Call lesson_next.");
+    if (!this.#allowed(lane)) return saved;
     if (reason === "error" || lane.foreground) this.#halt(lane, detail);
     else this.#off(lane.key, { quota: "Background work stopped at a usage limit. ", cancelled: "A background worker was cancelled. ",
       provider: "The provider was not available for background work. " }[reason] + detail);
     this.#save();
-    return { text: "Saved. Call lesson_next." };
+    return saved;
   }
 
   #pick(client) {

@@ -121,7 +121,7 @@
   /** The browser drops what it is loading when the PC's network changes. */
   function reload() {
     clearTimeout(reloading);
-    if (Date.now() - opened > 60_000) reloads = 0; // it worked for a while
+    if (Date.now() - opened > 60_000) reloads = 0; // the app worked for a while
     reloading = setTimeout(() => ++reloads < 4 ? connect().catch(fail) : fail(new Error("LearnHarness did not load.")), 1000);
   }
   async function connect() {
@@ -132,7 +132,7 @@
     app.allow = "fullscreen; clipboard-write" + (panel ? "; clipboard-read; microphone" : "");
     app.src = url + "#" + encodeURIComponent(JSON.stringify({ token, client, ...place }));
     started = false;
-    opened = Date.now();
+    opened = undefined;
     app.onload = ({ target }) => setTimeout(() => { if (target === app && !started) reload(); }, 1000);
     document.body.append(app);
     status.textContent = "";
@@ -147,7 +147,7 @@
       if (data?.learnharness === "started") started = true;
       else if (data?.learnharness === "failed") reload();
       else if (data?.learnharness === "wake") wake();
-      else if (data?.learnharness === "status") { state = data; Object.assign(document.body.style, data.style); draw(); }
+      else if (data?.learnharness === "status") { opened ??= Date.now(); state = data; Object.assign(document.body.style, data.style); draw(); }
       else if (["open", "download"].includes(data?.learnharness)) act(data.learnharness, data);
       return;
     }

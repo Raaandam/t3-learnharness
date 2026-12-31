@@ -15,7 +15,7 @@
 | Longest wait in one tool call | About 1 minute, LearnHarness uses 45 seconds | 5 minutes without progress, LearnHarness uses 4 minutes | LearnHarness uses 45 seconds |
 | Helper agents | Codex subagents | Agent tool | Antigravity subagents |
 
-Each row was tested on its own for each provider. See [evidence](verification.md#live-lessons).
+Each provider completed live lessons on its own. See the [evidence](verification.md#live-lessons) and [what is not proven](verification.md#not-proven).
 
 ## Features
 

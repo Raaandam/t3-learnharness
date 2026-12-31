@@ -407,6 +407,7 @@ export async function checkPanel(t3, chrome) {
         assert.deepEqual(errors, []);
         // After the server started again, the old page has no access and says what to do.
         await assert.rejects(agent.api("/__t3/stop", { method: "POST" }), /403/, "a page can't stop the server");
+        await assert.rejects(agent.mcp.readResource({ uri: "learnharness://file/..\\page-token" }), /no saved file/, "a file's address leads nowhere else");
         await stopServer(profile);
         await agent.close();
         agent = await start("antigravity", thread);
@@ -449,6 +450,20 @@ export async function checkRelay() {
   assert.equal((await next("a")).workers[0].kind, "history summary");
   assert.doesNotMatch((await next("a", "summary")).text, /web_search/);
   relay.runClosed({ runId: "summary" });
+
+  // A lesson takes no message before its summary is done. When its thread is gone, a thread of another provider that opens it can do that.
+  const leave = relay.connect("gone", "codex-mcp-client");
+  relay.automate("gone", "chat_left", true);
+  relay.runOpened({ role: "researcher", runId: "left", sourceId: "chat_left", foreground: true });
+  void ask("left");
+  leave();
+  assert(!(await next("b")).workers);
+  relay.show("b", "chat_left");
+  assert.deepEqual((await next("b")).workers.map(w => w.job), ["left"]);
+  assert(relay.status("b").automation.chat_left.on, "looking doesn't change the choice about background work");
+  relay.show("b", "chat_left");
+  assert(!(await next("b")).workers, "refreshing the lesson doesn't start a second summary");
+  relay.runClosed({ runId: "left" });
 
   // Jobs that wait for permission take no place. The limit counts the ones that run.
   for (const [runId, sourceId] of [["r1", one], ["r2", two], ["r3", two]]) { relay.runOpened({ role: "researcher", runId, sourceId }); ask(runId).catch(() => {}); }
@@ -505,6 +520,7 @@ export async function checkRelay() {
   await relay.reply("a", { request: (await next("a", "r4")).request, calls: [{ tool: "work", input: {} }], wait: 50 });
   await running;
   relay.stop("a", "r4", "error", "It broke.");
+  assert.match(relay.stop("a", "r4", "error", "Again.").text, /Call lesson_next/, "a second report doesn't end the lesson");
   failed(await ask("r4"));
   assert.deepEqual((await next("a")).workers.map(w => w.job), ["r5"]);
   // The thread changes its provider. Its helpers stop at once.

@@ -98,6 +98,8 @@ server.registerResource("lesson", uri, { mimeType }, async () => ({ contents: [{
   text: await readFile(here("./card.html"), "utf8"), _meta: { ui: { csp: { frameDomains: [origin] }, permissions: { clipboardWrite: {} } } } }] }));
 // T3 reads a large export from here when the learner saves it.
 server.registerResource("file", new ResourceTemplate("learnharness://file/{id}", { list: undefined }), {}, async (uri, { id }) => {
+  // Only an ID. Anything else, such as "..\\stop", could lead to another address of the server.
+  if (!/^[\w-]+$/.test(id)) throw new Error("This is no saved file.");
   const res = await request(await connect(), "/__t3/file/" + id);
   const chunks = [];
   for await (const chunk of res) chunks.push(chunk);
