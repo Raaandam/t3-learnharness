@@ -9,7 +9,7 @@ You need:
 - T3 Code, with at least one of Codex, Claude Code or Antigravity signed in
 - Git and Node.js 20 or newer with npm. If your Node is older than 24.10, setup adds a private copy of Node 26 inside this folder.
 - About 3 GB of free disk space, on a drive where this folder can stay
-- Optional: Chrome, Edge or Chromium, so that the agent can test the demos it builds
+- Interactive demos require Chrome, Edge or Chromium. Figures and PDF reading work without them.
 
 ```bash
 git clone -b design/t3-integration https://github.com/Raaandam/learnharness-t3.git
@@ -61,7 +61,7 @@ Everything happens in the app: questions, confidence, thinking fields, side ques
 
 **Files.** The paperclip and drag and drop accept files, and folders with up to 2,000 files. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in `t3-files` in its data folder. Known key files and folders, such as `.env` and `.ssh`, are not copied. A single key file from such a folder is copied if you attach it by itself. If you limit file access to some folders in the settings, a lesson can still read the files you attached to it. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel. Deleting a lesson keeps the copies of its files, so delete them in `t3-files` too if you want them gone.
 
-**Keyboard shortcuts.** Change shortcuts in one card or panel at a time. Reload other cards before editing shortcuts there, or you can overwrite earlier changes.
+**Keyboard shortcuts.** Change shortcuts in one card or panel at a time. An older card can overwrite your changes. To edit shortcuts in another thread, ask its agent to open LearnHarness again and use the new card or panel.
 
 **Several threads.** All threads share one local server and one set of lessons. To continue an old lesson, open it from the home screen, or ask the agent to list your lessons.
 

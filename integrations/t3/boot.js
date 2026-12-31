@@ -52,22 +52,33 @@ for (const name of ["pushState", "replaceState"]) {
   history[name] = (state, title) => native(state, title); // the address can't change here
 }
 
-function storage(entries, save) {
+function storage(entries, save, shared = false) {
   const map = new Map(entries);
+  const filters = new Set();
   let pending = Promise.resolve();
-  return { getItem: k => map.get(String(k)) ?? null, key: i => [...map.keys()][i] ?? null, get length() { return map.size; },
-    savePreference(key, value, changes) {
-      map.set(key, value);
-      const write = pending.then(async () => {
-        const res = await post("/__t3/storage", { key, value: changes });
-        if (!res.ok) throw new Error("Could not save the preference.");
-      });
-      pending = write.catch(() => {});
-      return write;
-    },
+  const store = { getItem: k => map.get(String(k)) ?? null, key: i => [...map.keys()][i] ?? null, get length() { return map.size; },
     setItem(k, v) { map.set(String(k), String(v)); save?.(String(k), String(v)); },
     removeItem(k) { if (map.delete(String(k))) save?.(String(k), null); },
     clear() { for (const k of [...map.keys()]) this.removeItem(k); } };
+  if (shared) store.savePreference = (key, value, changes) => {
+    map.set(key, value);
+    const write = pending.then(async () => {
+      const body = { key, value: changes };
+      if (key === "lh:session-structure-filters") {
+        // The app puts the edited lesson last. Retry earlier failed saves without sending unrelated lessons.
+        const data = JSON.parse(changes);
+        filters.add(data.sessions.at(-1)[0]);
+        body.value = JSON.stringify({ ...data, sessions: data.sessions.filter(([id]) => filters.has(id)) });
+        body.partial = true;
+      }
+      const res = await post("/__t3/storage", body);
+      if (!res.ok) throw new Error("Could not save the preference.");
+      if (body.partial) filters.clear();
+    });
+    pending = write.catch(() => {});
+    return write;
+  };
+  return store;
 }
 
 // Without an origin a page can only start classic workers from its own text. A plugin has a module worker.
@@ -198,7 +209,7 @@ if (!boot) tell({ learnharness: response?.ok === false ? "lost" : "failed" });
 else {
   window.lh = desktop;
   const kept = Object.entries(boot.storage), tab = "t3-tab:" + card + ":", save = (key, value) => void post("/__t3/storage", { key, value });
-  Object.defineProperty(window, "localStorage", { value: storage(kept, save) });
+  Object.defineProperty(window, "localStorage", { value: storage(kept, save, true) });
   // A first message that was not sent yet survives a reload of this card, as in a browser tab.
   Object.defineProperty(window, "sessionStorage", { value: storage(kept.filter(([key]) => key.startsWith(tab)).map(([key, value]) => [key.slice(tab.length), value]), (key, value) => save(tab + key, value)) });
   document.documentElement.classList.add(boot.theme.mode);

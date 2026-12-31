@@ -422,18 +422,20 @@ async function handle(req, res) {
     }
     case "/__t3/page": return renderPage(res, url.searchParams.get("path"), client);
     case "/__t3/storage": {
-      const { key, value } = await jsonOf(req);
+      const { key, value, partial } = await jsonOf(req);
       if (value === null) delete storage[key];
       else if (key === RIGHT_PANEL_LAYOUT_KEY) {
         try { storage[key] = updatePreference(key, storage[key] ?? null, value); }
         catch { return sendJson(res, { error: "Invalid panel layout." }, 400); }
       } else if (key === STRUCTURE_FILTERS_KEY) {
-        // The original app puts the lesson it just changed last. Other cards can have newer choices for the rest.
+        // Older cards send their whole snapshot with the edited lesson last.
         const saved = readStructureFilters(storage[key] ?? null);
-        const change = [...readStructureFilters(value) ?? []].at(-1);
-        if (!saved || !change) return sendJson(res, { error: "Invalid structure filters." }, 400);
-        saved.delete(change[0]);
-        saved.set(...change);
+        const changes = readStructureFilters(value);
+        if (!saved || !changes?.size) return sendJson(res, { error: "Invalid structure filters." }, 400);
+        for (const [id, filters] of partial ? changes : [...changes].slice(-1)) {
+          saved.delete(id);
+          saved.set(id, filters);
+        }
         storage[key] = writeStructureFilters(saved);
       } else storage[key] = String(value);
       writeFileSync(storageFile + ".tmp", JSON.stringify(storage));

@@ -69,7 +69,7 @@ Each provider completed live lessons on its own. See the [evidence](verification
 | Five core plugins: flashcards, coding questions, drawing pad, rich code blocks, session notes | Original | |
 | Community plugins, plugin settings, plugin agents | Original | The same code runs. Only the five core plugins were tested. See the next row for model options. |
 | Model options that a plugin sets | Adapted | A request without tools is respected. T3 agents have no temperature, token limit or thinking level per request. The relay ignores time limits for individual model requests. A plugin can still set a time limit for the entire worker task. That clock runs while the task waits for permission. You can cancel the task. |
-| Settings, themes, layouts, shortcuts | Original | |
+| Settings, themes, layouts, shortcuts | Adapted | Open cards do not show changes to layouts or shortcuts made in other cards. See the [shortcut instructions](../../integrations/t3/README.md#use) before editing in another thread. |
 | Open the plugins folder, downloads, external links | Adapted | Through the local server or T3 |
 | Model choice for each role | Adapted | The T3 thread's model does all roles. Choose it in T3. |
 | Cost meter | Adapted | T3 agents have no price per request, so no cost is shown. Token counts are estimates. The app doesn't know the limits of the model in T3 and shows none. It shortens a long history at the limit in its settings, by default 150,000 tokens. |

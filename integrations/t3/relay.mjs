@@ -232,9 +232,9 @@ export class Relay {
 
   /** T3 can end a thread's session and start it again later. The thread keeps its ID and its lessons. */
   connect(id, name) {
-    const agent = this.#clients.get(id) ?? { id, state: "away", since: Date.now(), sessions: 0 };
-    this.#clients.set(id, Object.assign(agent, { sessions: agent.sessions + 1 }));
     const changed = this.#names.has(id) && this.#names.get(id) !== name;
+    const agent = (changed ? undefined : this.#clients.get(id)) ?? { id, state: "away", since: Date.now(), sessions: 0 };
+    this.#clients.set(id, Object.assign(agent, { sessions: agent.sessions + 1 }));
     this.#names.set(id, name);
     this.#last ??= id;
     const ofThread = lane => (lane.client ?? lane.from) === id;
@@ -256,7 +256,7 @@ export class Relay {
     }
     this.#changed();
     return () => {
-      if (--agent.sessions) return;
+      if (this.#clients.get(id) !== agent || --agent.sessions) return;
       this.#clients.delete(id);
       if (this.#last === id) this.#last = [...this.#clients.keys()].at(-1) ?? id;
       // The next session of this thread starts without the history this one had.
