@@ -54,7 +54,17 @@ for (const name of ["pushState", "replaceState"]) {
 
 function storage(entries, save) {
   const map = new Map(entries);
+  let pending = Promise.resolve();
   return { getItem: k => map.get(String(k)) ?? null, key: i => [...map.keys()][i] ?? null, get length() { return map.size; },
+    savePreference(key, value, changes) {
+      map.set(key, value);
+      const write = pending.then(async () => {
+        const res = await post("/__t3/storage", { key, value: changes });
+        if (!res.ok) throw new Error("Could not save the preference.");
+      });
+      pending = write.catch(() => {});
+      return write;
+    },
     setItem(k, v) { map.set(String(k), String(v)); save?.(String(k), String(v)); },
     removeItem(k) { if (map.delete(String(k))) save?.(String(k), null); },
     clear() { for (const k of [...map.keys()]) this.removeItem(k); } };

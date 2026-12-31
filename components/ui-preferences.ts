@@ -25,7 +25,13 @@ export function uiPreference(document: Document, key: UIPreferenceKey): UIPrefer
 	if (!desktop) return {
 		read: () => win?.localStorage.getItem(key) ?? null,
 		// Merged with what is stored now, which another tab may have written.
-		write: raw => win?.localStorage.setItem(key, updatePreference(key, win.localStorage.getItem(key), raw)),
+		write: raw => {
+			const storage = win?.localStorage as (Storage & { savePreference?: (key: string, value: string, changes: string) => Promise<void> }) | undefined;
+			if (!storage) return;
+			const value = updatePreference(key, storage.getItem(key), raw);
+			if (typeof storage.savePreference === "function") return storage.savePreference(key, value, raw);
+			storage.setItem(key, value);
+		},
 	};
 
 	return {

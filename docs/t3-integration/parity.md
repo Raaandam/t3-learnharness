@@ -68,7 +68,7 @@ Each provider completed live lessons on its own. See the [evidence](verification
 |---|---|---|
 | Five core plugins: flashcards, coding questions, drawing pad, rich code blocks, session notes | Original | |
 | Community plugins, plugin settings, plugin agents | Original | The same code runs. Only the five core plugins were tested. See the next row for model options. |
-| Model options that a plugin sets | Adapted | A request without tools is respected. T3 agents have no temperature, token limit or thinking level per request. A time limit meant for a model API is not applied either, because it would end good work of an agent or a job that waits for your permission. Cancelling works. |
+| Model options that a plugin sets | Adapted | A request without tools is respected. T3 agents have no temperature, token limit or thinking level per request. The relay ignores time limits for individual model requests. A plugin can still set a time limit for the entire worker task. That clock runs while the task waits for permission. You can cancel the task. |
 | Settings, themes, layouts, shortcuts | Original | |
 | Open the plugins folder, downloads, external links | Adapted | Through the local server or T3 |
 | Model choice for each role | Adapted | The T3 thread's model does all roles. Choose it in T3. |

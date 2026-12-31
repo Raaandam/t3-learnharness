@@ -30,6 +30,7 @@ const RESEARCH = "One exception: if web_search reports a missing search key, don
   "Use your own built-in web search for that query and web_fetch for the pages.";
 const OFF = "Background work is off. Turn it on for this lesson and try again.";
 const COMPLETE = "The job is complete. End your task and reply DONE.";
+const isSummary = lane => lane.kind === "worker" && lane.foreground;
 
 const encoder = new TextEncoder();
 const stopped = () => Object.assign(new Error("Stopped."), { name: "AbortError" });
@@ -186,7 +187,7 @@ export class Relay {
     const choice = this.#automation[key];
     if (!(choice?.on && choice.provider && choice.provider !== this.#names.get(client))) return this.own(client, key);
     // The lesson takes no message before its history summary is done, so this thread can do that already. The choice stays as it is.
-    for (const lane of this.#lanes.values()) if (lane.key === key && lane.kind === "worker" && lane.foreground && !lane.issued) lane.client = client;
+    for (const lane of this.#lanes.values()) if (lane.key === key && isSummary(lane) && !lane.issued) lane.client = client;
     this.#changed();
   }
   /** Ask this thread's agent to do something outside the lesson. */
@@ -238,7 +239,7 @@ export class Relay {
     this.#last ??= id;
     const ofThread = lane => (lane.client ?? lane.from) === id;
     for (const lane of this.#lanes.values()) {
-      if (lane.foreground && !lane.issued && this.#owners.get(lane.key) === id) lane.client = undefined;
+      if (isSummary(lane) && !lane.issued && this.#owners.get(lane.key) === id) lane.client = undefined;
       if (!lane.shared) continue;
       lane.from ??= id; // it started before any thread was there
       if (ofThread(lane)) lane.key = lane.shared + ":" + name;
@@ -248,7 +249,7 @@ export class Relay {
     if (changed) {
       for (const lane of [...this.#lanes.values()].filter(ofThread)) {
         if (lane.shared && (lane.issued || lane.role === "auditor")) this.#halt(lane, "This T3 thread changed its provider.");
-        else Object.assign(lane, { client: undefined, issued: false, seen: [] }); // the new agent starts it again
+        else this.#restart(lane);
       }
       Object.assign(agent, { lesson: undefined, idleSince: undefined });
       this.#state(agent, "away"); // what the old agent was doing says nothing about the new one
@@ -259,12 +260,16 @@ export class Relay {
       this.#clients.delete(id);
       if (this.#last === id) this.#last = [...this.#clients.keys()].at(-1) ?? id;
       // The next session of this thread starts without the history this one had.
-      for (const lane of this.#lanes.values()) {
-        if (lane.client !== id || (lane.foreground && !lane.issued && lane.kind === "worker")) continue;
-        Object.assign(lane, { client: undefined, issued: false, seen: [] });
-      }
+      for (const lane of this.#lanes.values()) if (lane.client === id) this.#restart(lane);
       this.#changed();
     };
+  }
+
+  #restart(lane) {
+    // A visiting thread can resume a summary while the original thread is away.
+    if (!isSummary(lane) || this.#clients.has(this.#owners.get(lane.key))) lane.client = undefined;
+    lane.issued = false;
+    lane.seen = [];
   }
 
   /** After a thread changed its provider, the old agent can still be there for a moment. */

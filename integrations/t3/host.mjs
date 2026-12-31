@@ -16,6 +16,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { register } from "tsx/esm/api";
 import { readRecord, Relay } from "./relay.mjs";
 import { STRUCTURE_FILTERS_KEY, readStructureFilters, writeStructureFilters } from "../../electron/structure-filters-codec.cjs";
+import { RIGHT_PANEL_LAYOUT_KEY } from "../../electron/right-panel-layout-codec.cjs";
+import { updatePreference } from "../../electron/ui-preference-values.cjs";
 
 const [dataDir, port] = [path.resolve(process.argv[2]), Number(process.argv[3])];
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -422,7 +424,10 @@ async function handle(req, res) {
     case "/__t3/storage": {
       const { key, value } = await jsonOf(req);
       if (value === null) delete storage[key];
-      else if (key === STRUCTURE_FILTERS_KEY) {
+      else if (key === RIGHT_PANEL_LAYOUT_KEY) {
+        try { storage[key] = updatePreference(key, storage[key] ?? null, value); }
+        catch { return sendJson(res, { error: "Invalid panel layout." }, 400); }
+      } else if (key === STRUCTURE_FILTERS_KEY) {
         // The original app puts the lesson it just changed last. Other cards can have newer choices for the rest.
         const saved = readStructureFilters(storage[key] ?? null);
         const change = [...readStructureFilters(value) ?? []].at(-1);

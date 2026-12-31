@@ -77,7 +77,7 @@ LearnHarness keeps every decision it makes today: which role is active, which to
 
 ### Changes to original files
 
-Seventeen files, including two lines in the main README: 148 added lines and 23 removed. The normal app works as before. Only its file tools now also keep the keys of the T3 version closed.
+The integration adds 155 lines and removes 24 across eighteen files, including two lines in the main README. The normal app works as before. Only its file tools now also keep the keys of the T3 version closed.
 
 | File | Change |
 |---|---|
@@ -88,6 +88,7 @@ Seventeen files, including two lines in the main README: 148 added lines and 23 
 | `src/agent/subagents/visual-maker.ts` | Lets T3 make figures on a PC without Chrome |
 | `src/agent/subagents/extraction.ts` | Says in the graph that background work is off |
 | `src/agent/tools/fs-shared.ts` | Keeps the lesson's file tools away from the local server's token, the key files of other LearnHarness profiles and T3's private data |
+| `components/ui-preferences.ts` | Sends panel changes to the T3 server so it can keep layouts saved by other cards |
 | `components/settings/keys-section.tsx` | Hides the model providers in T3 |
 | `src/agent/side-chat.ts` | Gives a side question its own ID, so its helper never shares the lesson agent's context |
 | `src/server/model-catalog.ts`, `src/server/pricing.ts` | Offer only this provider and show no price or limits for it |

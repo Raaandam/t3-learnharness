@@ -61,6 +61,8 @@ Everything happens in the app: questions, confidence, thinking fields, side ques
 
 **Files.** The paperclip and drag and drop accept files, and folders with up to 2,000 files. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in `t3-files` in its data folder. Known key files and folders, such as `.env` and `.ssh`, are not copied. A single key file from such a folder is copied if you attach it by itself. If you limit file access to some folders in the settings, a lesson can still read the files you attached to it. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel. Deleting a lesson keeps the copies of its files, so delete them in `t3-files` too if you want them gone.
 
+**Keyboard shortcuts.** Change shortcuts in one card or panel at a time. Reload other cards before editing shortcuts there, or you can overwrite earlier changes.
+
 **Several threads.** All threads share one local server and one set of lessons. To continue an old lesson, open it from the home screen, or ask the agent to list your lessons.
 
 ## Your data

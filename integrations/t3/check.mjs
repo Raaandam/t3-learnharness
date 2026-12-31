@@ -467,7 +467,11 @@ export async function checkRelay() {
   disconnect();
   const reconnect = relay.connect("visitor", "claude-code");
   assert.equal(relay.status("visitor").ready.length, 1, "the summary survives a session restart before confirmation");
+  assert.equal((await next("visitor")).workers[0].job, "left");
   reconnect();
+  const resume = relay.connect("visitor", "antigravity");
+  assert.equal(relay.status("visitor").ready.length, 1, "the visitor can restart an interrupted summary");
+  resume();
   relay.show("b", "chat_left");
   assert.deepEqual((await next("b")).workers.map(w => w.job), ["left"]);
   assert(relay.status("b").automation.chat_left.on, "looking doesn't change the choice about background work");
