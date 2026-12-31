@@ -42,7 +42,7 @@ Each provider completed live lessons on its own. See the [evidence](verification
 |---|---|---|
 | Lessons, history, folders, search, rename, Markdown export | Original | |
 | Knowledge graph, chains, sources, graph view | Original | |
-| Automatic extraction and separate audit | Original | Runs after the learner allows background work for the lesson |
+| Automatic extraction and separate audit | Original | Runs by default and follows the lesson across providers |
 | Notes import | Original | |
 | Lesson evidence tools (list, search, read) | Original | |
 | Resume after a crash or restart | Original | An open card reconnects with one button. A panel needs a new link from the agent. |
@@ -84,7 +84,7 @@ How the integration behaves:
 
 - T3 starts the official, unmodified agents with their own sign-in. LearnHarness offers no login, never reads a credential file, and calls no provider address.
 - API keys in the environment are ignored, so there is no silent change to paid API use.
-- Helper agents are started by the agent in the conversation, with its own subagent tool and on the same provider. Background work waits until the learner allows it for that lesson. Side questions and history summaries start a helper without that choice, because the learner asked for the first and the lesson can't continue without the second.
+- The conversation agent starts helpers on its own provider. Lesson background work defaults to on. Switching providers preserves the lesson's setting and can transfer unfinished work to the new provider. Side questions and history summaries can use helpers even when background work is off. Standalone note imports and plugins require permission per provider.
 
 | Provider | What the official pages say | Result |
 |---|---|---|

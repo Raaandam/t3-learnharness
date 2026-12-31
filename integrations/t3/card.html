@@ -77,8 +77,9 @@
     // One choice per lesson. Outside a lesson, the ones for imported notes and plugins, once they were used.
     const choices = lesson ? [[lesson, "in this lesson"]] : shared.filter(([key]) => automation[key]);
     const labels = choices.flatMap(([key, where]) => {
-      const { on, provider = name } = automation[key] ?? {};
-      const box = part("input", { type: "checkbox", checked: !!on && provider === name, onchange: event => allow(key, event.target.checked) });
+      const choice = automation[key];
+      const checked = lesson ? choice?.on ?? true : !!choice?.on && (choice.provider ?? name) === name;
+      const box = part("input", { type: "checkbox", checked, onchange: event => allow(key, event.target.checked) });
       const label = part("label", { title: "Lets " + (/codex/i.test(name) ? "Codex" : /claude/i.test(name) ? "Claude Code" : "your T3 agent") +
         " start helper agents for research, figures, demos and your knowledge graph. They use your subscription." });
       label.append(box, "Background work " + where + (held.some(job => job.key === key) ? " (waiting for you)" : ""));

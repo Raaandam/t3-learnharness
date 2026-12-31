@@ -69,7 +69,7 @@ LearnHarness keeps every decision it makes today: which role is active, which to
 | `server.mjs` | MCP server T3 starts for each session. Offers the lesson tools and the card. |
 | `start.mjs` | Starts the shared server outside the T3 session, because T3 ends everything a session started |
 | `host.mjs` | Shared local server. Runs the original API routes, pages, jobs and plugins. |
-| `relay.mjs` | Turns model requests into work for T3 agents, and holds background work until the learner allows it |
+| `relay.mjs` | Routes work to T3 agents and tracks each lesson's background setting across providers |
 | `card.html` | Frame of the card and the browser panel, with the agent's state and the background choice |
 | `client.jsx`, `boot.js`, `next.jsx` | Start the original React app without Next.js and without its own web origin |
 | `install.sh`, `install.ps1` | One-command install and update: download, then `setup.mjs` |

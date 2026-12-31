@@ -40,6 +40,8 @@ irm https://raw.githubusercontent.com/Raaandam/t3-learnharness/main/integrations
 
 Paste the instructions the installer prints into a T3 thread that can change environment settings. Once the agent confirms LearnHarness is available to **all projects** in that environment, start a **new thread** in any project and ask it to teach you a topic with LearnHarness. [Setup and troubleshooting](integrations/t3/README.md)
 
+Projects using the same local data folder share a knowledge graph. Lesson helpers run by default and use your subscription. If you switch providers, the new provider can receive lesson content and continue updating the graph. You can turn off background work in each lesson.
+
 For the desktop app, use the [original LearnHarness](https://learnharness.ai).
 
 ## How it works

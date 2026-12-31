@@ -30,7 +30,6 @@ const RESEARCH = "One exception: if web_search reports a missing search key, don
   "Use your own built-in web search for that query and web_fetch for the pages.";
 const OFF = "Background work is off. Turn it on for this lesson and try again.";
 const COMPLETE = "The job is complete. End your task and reply DONE.";
-const isSummary = lane => lane.kind === "worker" && lane.foreground;
 
 const encoder = new TextEncoder();
 const stopped = () => Object.assign(new Error("Stopped."), { name: "AbortError" });
@@ -90,6 +89,12 @@ export class Relay {
     const saved = readRecord(file);
     const choices = record(saved.threads ? saved.choices : saved); // earlier versions kept only the choices
     this.#automation = Object.fromEntries(Object.entries(choices).map(([key, choice]) => [key, { ...record(choice), on: choice?.on === true }]));
+    // Older versions tied lesson choices to a provider and paused them on a switch.
+    for (const [key, choice] of Object.entries(this.#automation)) {
+      if (key.startsWith("chat_") && (choice.on || choice.reason === "Another provider opened this lesson. Turn background work on again to use it.")) {
+        this.#automation[key] = { on: true };
+      }
+    }
     this.#owners = new Map(Object.entries(record(saved.threads)));
     this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
   }
@@ -170,7 +175,9 @@ export class Relay {
     const moved = this.#owners.get(key) !== client;
     let reclaimed = false;
     for (const lane of this.#lanes.values()) {
-      if (lane.key !== key || !lane.foreground || lane.kind === "main" || !lane.client || lane.client === client) continue;
+      if (lane.key !== key || lane.kind === "main" || !lane.client || lane.client === client) continue;
+      // A running helper can finish in the old thread if the provider is unchanged.
+      if (!lane.foreground && this.#names.get(lane.client) === this.#names.get(client)) continue;
       if (!moved && lane.issued) continue;
       Object.assign(lane, { client: undefined, issued: false, seen: [] });
       reclaimed = true;
@@ -179,16 +186,10 @@ export class Relay {
       this.#owners.set(key, client);
       this.#save();
     } else if (reclaimed) this.#changed();
-    this.#suits(key, client);
   }
-  /** A card or panel shows this lesson. Only looking never takes it from a thread that is there or from another provider. */
+  /** Showing a lesson leaves a connected owner in charge. */
   show(client, key) {
-    if (this.#clients.has(this.#owners.get(key))) return;
-    const choice = this.#automation[key];
-    if (!(choice?.on && choice.provider && choice.provider !== this.#names.get(client))) return this.own(client, key);
-    // The lesson takes no message before its history summary is done, so this thread can do that already. The choice stays as it is.
-    for (const lane of this.#lanes.values()) if (lane.key === key && isSummary(lane) && !lane.issued) lane.client = client;
-    this.#changed();
+    if (!this.#clients.has(this.#owners.get(key))) this.own(client, key);
   }
   /** Ask this thread's agent to do something outside the lesson. */
   note(client, text) {
@@ -204,7 +205,7 @@ export class Relay {
   }
   automate(client, key, on) {
     if (on && /^chat_/.test(key)) this.own(client, key); // the helpers start in the thread where the learner allowed them
-    if (on) this.#automation[key] = { on: true, provider: this.#names.get(client) };
+    if (on) this.#automation[key] = key.startsWith("chat_") ? { on: true } : { on: true, provider: this.#names.get(client) };
     else this.#off(key, OFF, false);
     this.#save();
   }
@@ -239,13 +240,10 @@ export class Relay {
     this.#last ??= id;
     const ofThread = lane => (lane.client ?? lane.from) === id;
     for (const lane of this.#lanes.values()) {
-      if (isSummary(lane) && !lane.issued && this.#owners.get(lane.key) === id) lane.client = undefined;
       if (!lane.shared) continue;
       lane.from ??= id; // it started before any thread was there
       if (ofThread(lane)) lane.key = lane.shared + ":" + name;
     }
-    // The thread can have changed its provider. Then this stops the helpers of its lessons.
-    for (const [key, owner] of this.#owners) if (owner === id) this.#suits(key, id);
     if (changed) {
       for (const lane of [...this.#lanes.values()].filter(ofThread)) {
         if (lane.shared && (lane.issued || lane.role === "auditor")) this.#halt(lane, "This T3 thread changed its provider.");
@@ -266,8 +264,7 @@ export class Relay {
   }
 
   #restart(lane) {
-    // A visiting thread can resume a summary while the original thread is away.
-    if (!isSummary(lane) || this.#clients.has(this.#owners.get(lane.key))) lane.client = undefined;
+    lane.client = undefined;
     lane.issued = false;
     lane.seen = [];
   }
@@ -447,9 +444,10 @@ export class Relay {
     return (lane.kind === "main" ? owner ?? lane.client : lane.client ?? owner) ?? lane.from;
   }
   #allowed(lane) { return lane.foreground || this.#suits(lane.key, this.#clientOf(lane)); }
-  /** Whether the learner allowed background work, for the provider this client has. */
+  /** Lesson preferences follow the lesson. Imports and plugins need provider-specific permission. */
   #suits(key, client) {
     const choice = this.#automation[key], name = this.#names.get(client);
+    if (key.startsWith("chat_")) return choice?.on ?? true;
     if (!choice?.on) return false;
     if (!name || name === choice.provider) return true;
     if (!choice.provider) { // chosen before an agent connected
@@ -457,7 +455,7 @@ export class Relay {
       this.#save();
       return true;
     }
-    this.#off(key, "Another provider opened this lesson. Turn background work on again to use it.");
+    this.#off(key, "Turn on background work for this provider to continue.");
     this.#save();
     return false;
   }

@@ -233,6 +233,7 @@ export async function checkResume(t3, chrome) {
       const turn = await agent.next();
       await agent.reply(turn.request, [{ tool: "probe", input: question }]);
       await first.has(question.question);
+      await until(() => first.page.mainFrame().childFrames()[0].evaluate(() => document.querySelector("#bar input")?.checked), "lesson helpers enabled by default");
       await first.page.close();
       await agent.close();
       const fresh = await start("codex");
@@ -515,10 +516,13 @@ export async function checkRelay() {
   assert(!(await next("b")).workers);
   relay.show("b", "chat_left");
   const back = relay.connect("gone", "codex-mcp-client");
-  assert.equal(relay.status("gone").ready.length, 1, "the returning owner can collect the waiting summary");
+  assert.equal(relay.status("gone").ready.length, 0, "reconnecting does not take the summary back from the open lesson");
+  assert.equal(relay.status("b").ready.length, 1);
   back();
   const disconnect = relay.connect("visitor", "claude-code");
   relay.show("visitor", "chat_left");
+  assert.equal(relay.status("visitor").ready.length, 0, "viewing cannot interrupt a connected owner");
+  relay.own("visitor", "chat_left");
   disconnect();
   const reconnect = relay.connect("visitor", "claude-code");
   assert.equal(relay.status("visitor").ready.length, 1, "the summary survives a session restart before confirmation");
@@ -535,8 +539,8 @@ export async function checkRelay() {
   relay.runClosed({ runId: "left" });
 
   // Jobs that wait for permission take no place. The limit counts the ones that run.
+  relay.automate("a", one, false);
   for (const [runId, sourceId] of [["r1", one], ["r2", two], ["r3", two]]) { relay.runOpened({ role: "researcher", runId, sourceId }); ask(runId).catch(() => {}); }
-  relay.automate("b", two, true);
   assert.deepEqual((await next("b")).workers.map(w => w.job), ["r2"]);
   assert(!(await next("b")).workers);
   relay.runClosed({ runId: "r2" });
@@ -592,9 +596,13 @@ export async function checkRelay() {
   assert.match(relay.stop("a", "r4", "error", "Again.").text, /Call lesson_next/, "a second report doesn't end the lesson");
   failed(await ask("r4"));
   assert.deepEqual((await next("a")).workers.map(w => w.job), ["r5"]);
-  // The thread changes its provider. Its helpers stop at once.
+  // A provider switch reissues unfinished work to the new agent.
   relay.connect("a", "claude-code");
-  failed(await queued);
+  assert.equal((await next("a")).workers[0].job, "r5");
+  const reissued = await next("a", "r5");
+  await relay.reply("a", { request: reissued.request, text: "Done", wait: 50 });
+  assert.equal((await queued).stopReason, "stop");
+  relay.runClosed({ runId: "r5" });
 
   // Every page fits what an agent can read, in every language.
   const long = "面積は辺の二乗に比例する。😀".repeat(3000);
@@ -644,11 +652,16 @@ export async function checkRelay() {
   await mine;
 
   // The file of an earlier version held only the choices. Allowing work moves the lesson to that thread.
-  await writeFile(file + ".old", JSON.stringify({ [one]: { on: true, provider: "codex-mcp-client" } }));
+  await writeFile(file + ".old", JSON.stringify({ [one]: { on: true, provider: "codex-mcp-client" },
+    chat_switched: { on: false, reason: "Another provider opened this lesson. Turn background work on again to use it." },
+    chat_manual: { on: false }, chat_cancelled: { on: false, reason: "A background worker was cancelled." } }));
   const old = new Relay({ file: file + ".old", titleOf: key => key });
   old.connect("x", "antigravity");
   old.connect("y", "codex-mcp-client");
   assert(old.status("x").automation[one].on);
+  assert(old.status("x").automation.chat_switched.on);
+  assert(!old.status("x").automation.chat_manual.on);
+  assert(!old.status("x").automation.chat_cancelled.on);
   old.own("y", one);
   old.runOpened({ role: "researcher", runId: "moved", sourceId: one });
   const moved = old.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [] }, { sessionId: "moved" }).result();
@@ -670,8 +683,9 @@ export async function checkRelay() {
   await old.for("y", async () => ({ ok: false }), one);
   assert(old.status("x").automation[one].on);
   await old.for("y", async () => ({ ok: true }), one);
-  assert.match(old.status("x").automation[one].reason, /Another provider/);
+  assert(old.status("y").automation[one].on);
   await assert.rejects(old.next("x", { job: "moved", wait: 20 }));
+  assert.equal((await old.next("y", { wait: 20 })).workers[0].job, "moved");
   old.own("x", one);
   old.runClosed({ runId: "moved" });
   await moved;
@@ -734,7 +748,8 @@ export async function checkBackground() {
     const automation = async () => (await agent.api("/__t3/background", { method: "POST", body: { key: "none", on: false } })).automation[lesson];
     const research = { tool: "research", input: { question: "Is this right?" } };
 
-    // Without the learner's permission the job waits, and the lesson goes on.
+    // A manual opt-out holds jobs until the learner turns them back on.
+    await allow(agent, lesson, false);
     turn = await agent.say(turn, [research]);
     assert.match(turn.text, /RESULT OF research/);
     assert(!(await agent.reply(turn.request, undefined, "I am checking that.")).workers);
@@ -760,14 +775,14 @@ export async function checkBackground() {
     turn = await agent.say(await agent.main(), [research]);
     assert(!(await agent.reply(turn.request, undefined, "Waiting.")).workers);
 
-    // Another provider needs a new choice.
-    await allow(agent, lesson);
+    // Switching providers keeps quota pauses and explicit choices.
     const other = await start("codex-mcp-client");
     await other.call("lesson_open", { lesson });
     assert(!(await other.call("lesson_next")).workers);
-    assert.match((await automation()).reason, /Another provider/);
+    assert.match((await automation()).reason, /usage limit/);
     await allow(other, lesson);
-    await other.job("researcher");
+    await agent.call("lesson_open", { lesson });
+    await agent.job("researcher");
     console.log("Background: permission, original worker, delivery, usage limit and provider change passed.");
   });
 }
@@ -776,7 +791,6 @@ export async function checkArtifacts() {
   await withProfile(async (start, profile) => {
     const thread = randomUUID(), agent = await start("claude-code", thread);
     let { lesson, turn } = await lessonWith(agent, "Area");
-    await allow(agent, lesson);
     turn = await agent.say(turn, [{ tool: "visual", input: { brief: "A square" } }, { tool: "demo", input: { title: "Area", brief: "One slider" } },
       { tool: "pdf", input: { path: fileURLToPath(new URL("../../tests/fixtures/sample-3page.pdf", import.meta.url)), question: "What is on page 2?" } }]);
     await agent.reply(turn.request, undefined, "Two instruments and a reading are on their way.");
@@ -903,7 +917,14 @@ export async function checkGraph(t3, chrome) {
       }), "the sidebar of a narrow card", 5000);
       assert.deepEqual(card.events.errors, []);
     } finally { await browser.close(); }
-    console.log("Graph: notes import, extraction, separate review, practice from the graph and session evidence passed.");
+    // A different thread and provider can edit the same disposable graph.
+    const other = await start("codex-mcp-client");
+    await other.call("lesson_open", {});
+    const ids = data => data.propositions.map(p => p.id).sort();
+    assert.deepEqual(ids(await other.api("/api/graph")), ids(graph));
+    await other.api("/api/graph/nodes/" + graph.propositions[0].id, { method: "DELETE" });
+    assert.deepEqual(ids(await agent.api("/api/graph")), [graph.propositions[1].id]);
+    console.log("Graph: import, extraction, review, practice and edits across providers passed.");
   });
 }
 
