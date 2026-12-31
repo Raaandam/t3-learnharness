@@ -15,8 +15,8 @@ const NODE = "26.15.1";
 const npm = process.env.npm_execpath;
 
 function run(command, args, env = process.env) {
-  const { status, error } = spawnSync(command, args, { cwd: root, env, stdio: "inherit", windowsHide: true });
-  if (error || status) throw error ?? new Error("This step failed: " + args.slice(1).join(" "));
+  const { status, signal, error } = spawnSync(command, args, { cwd: root, env, stdio: "inherit", windowsHide: true });
+  if (error || status !== 0) throw error ?? new Error("This step " + (signal ? "was ended by " + signal : "failed") + ": " + args.slice(1).join(" "));
 }
 
 /** Node for T3 to run. A newer one is added inside this folder when this PC's is too old. */
@@ -163,7 +163,11 @@ try {
   if (!npm) throw new Error("Run this with npm run t3:setup.");
   const args = process.argv.slice(2).flatMap(arg => arg.startsWith("--import=") ? ["--import", arg.slice(9)] : arg);
   const wantsImport = args.indexOf("--import");
-  if (wantsImport < 0 && process.env.npm_config_import) throw new Error("PowerShell removed a part of this command. Run: npm run t3:setup '--' --import");
+  const lost = process.env.npm_config_import;
+  if (wantsImport < 0 && lost) {
+    const folder = lost === "true" ? args[0] : lost;
+    throw new Error('npm took --import for itself. Run: npm run t3:setup "--" --import' + (folder ? ' "' + folder + '"' : ""));
+  }
   const node = findNode();
   const env = { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: "1" };
   const PATH = Object.keys(env).find(key => key.toUpperCase() === "PATH");

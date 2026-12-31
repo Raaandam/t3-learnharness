@@ -228,7 +228,6 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 	// factory pin to consult (engine.level is the resolved/clamped value).
 	const reasoning = engine.level;
 	const sessionId = randomUUID();
-	const capture = createBackgroundCapture({ role: "visualMaker", runId: sessionId, sourceId: opts.chatId });
 	/** The picture being annotated; in PDF mode crop_page replaces it. */
 	let learnerImage: LearnerImage | PdfFigureImage | undefined = input.image ?? pdf?.pageImage;
 	const systemPrompt = pdf
@@ -273,6 +272,7 @@ export async function runVisualMaker(input: VisualMakerInput, opts: VisualMakerO
 			},
 		];
 	}
+	const capture = createBackgroundCapture({ role: "visualMaker", runId: sessionId, sourceId: opts.chatId });
 	/** Render-only embedding; persisted SVGs keep the small placeholder. */
 	const embed = (svg: string): string => learnerImage ? embedLearnerImage(svg, learnerImage) : svg;
 	const render = (svg: string) => headless.renderSvg(embed(svg), learnerImage ? { nativeOnly: true } : undefined);

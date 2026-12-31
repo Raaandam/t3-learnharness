@@ -913,8 +913,9 @@ export async function checkSettings(t3, chrome) {
     await agent.reply(keys.request, undefined, "I can't.");
     // The server still holds its data folder after all this, also after a lesson searched through it.
     void say(agent, lesson, { type: "text", text: "Go on." });
-    const search = await agent.reply((await agent.next()).request, [{ tool: "grep", input: { pattern: "in no file at all", path: profile.dir } }]);
-    assert.match(search.text, /RESULT OF grep/);
+    await writeFile(path.join(profile.dir, "find-me.txt"), "One harmless line.");
+    const search = await agent.reply((await agent.next()).request, [{ tool: "grep", input: { pattern: "harmless line", path: profile.dir } }]);
+    assert.match(search.text, /find-me\.txt:1: One harmless line/);
     await agent.reply(search.request, undefined, "I can't.");
     const lateLock = new DatabaseSync(path.join(profile.dir, "t3-lock.sqlite"));
     try { assert.throws(() => lateLock.exec("BEGIN EXCLUSIVE"), /locked/); } finally { lateLock.close(); }

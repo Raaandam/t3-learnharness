@@ -85,8 +85,7 @@ const SENSITIVE_HOME_PATHS = [
 
 /** Templates are deliberately included: their names do not guarantee safe contents. */
 const ENV_FILE = /^\.env(\..*)?$/i;
-// t3-host.json holds the access token of the local T3 server.
-const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json", "t3-host.json"];
+const SUBSCRIPTION_FILES = ["chatgpt-credentials.json", "github-copilot-credentials.json", "xai-credentials.json"];
 // Match the actual writers in store/auth.ts and electron/{chatgpt,subscription-store}.cjs.
 const CREDENTIAL_TEMP = /^(?:\.auth\.json\.tmp-\d+|(?:chatgpt|github-copilot|xai)-credentials\.json\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp)$/i;
 const ATOMIC_TEMP_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -108,6 +107,9 @@ export const otherProfiles: { authFile: string; data: string }[] = [];
 /** Private folders of the program around LearnHarness, except the learner's own files in them. */
 export const otherPrivate: { folder: string; except?: string }[] = [];
 
+/** The T3 version keeps its profiles in this folder of a checkout, and the desktop app can see them too. */
+const T3_PROFILE = /^.*[\\/]integrations[\\/]t3[\\/]data[\\/][^\\/]+(?=[\\/])/i;
+
 export function credentialFiles(authFile: string): string[] {
 	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ path.dirname(authFile), name))];
 }
@@ -126,13 +128,15 @@ function isCredentialTemp(absolute: string, directory: string, authBasename: str
  *  Only credentials are app-private denials: learning data remains readable. */
 export function isSensitivePath(absolute: string, home: string = os.homedir(), authFile: string = AUTH_FILE): boolean {
 	const file = comparisonPath(absolute);
+	const t3 = T3_PROFILE.exec(file)?.[0];
 	return ENV_FILE.test(path.basename(file)) ||
+		/^t3-host\.json/i.test(path.basename(file)) || // the access token of the local T3 server
 		SENSITIVE_HOME_PATHS.some((p) => isWithin(file, path.join(home, p), true)) ||
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile))) ||
 		isPluginCredential(file, PATHS.data) ||
 		otherPrivate.some(({ folder, except }) => isWithin(file, folder) && !(except && isWithin(file, except))) ||
-		/(auth|credentials|t3-host)\.json/i.test(path.basename(file)) && otherProfiles.some((other) => credentialFiles(other.authFile).some((p) => isWithin(file, p)) || isPluginCredential(file, other.data) ||
+		/(auth|credentials)\.json/i.test(path.basename(file)) && [...otherProfiles, ...(t3 ? [{ authFile: path.join(t3, "auth.json"), data: t3 }] : [])].some((other) => credentialFiles(other.authFile).some((p) => isWithin(file, p)) || isPluginCredential(file, other.data) ||
 			isCredentialTemp(file, path.dirname(other.authFile), path.basename(comparisonPath(other.authFile))));
 }
 

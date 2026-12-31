@@ -171,7 +171,7 @@ try {
   // A proxy can answer with a page of its own.
   const first = fetch("/__t3/boot").then(async res => {
     const answer = await res.clone().json();
-    if (!(res.status === 403 ? answer.error : answer.theme)) throw new Error("Something else answered.");
+    if (!(res.status === 403 ? answer.error === "This card is no longer connected." : answer.theme)) throw new Error("Something else answered.");
     return res;
   });
   response = await first.catch(async () => {

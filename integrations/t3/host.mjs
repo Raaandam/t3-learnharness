@@ -145,7 +145,7 @@ const page = router(Object.entries(pages));
 // and of the folders that imports came from.
 const apps = process.platform === "win32" ? process.env.APPDATA ?? path.join(homedir(), "AppData/Roaming") : process.platform === "darwin"
   ? path.join(homedir(), "Library/Application Support") : process.env.XDG_CONFIG_HOME ?? path.join(homedir(), ".config");
-const real = file => { try { return realpathSync(file); } catch { return file; } };
+const real = file => { try { return realpathSync.native(file); } catch { return file; } };
 const profiles = [dataDir, path.join(root, "integrations/t3/data/app")].flatMap(dir => [dir, ...(existsSync(path.dirname(dir)) ? readdirSync(path.dirname(dir)) : [])
   .filter(name => name.startsWith(path.basename(dir) + "-before-import-")).map(name => path.join(path.dirname(dir), name))]);
 for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")].map(dir => [dir, path.join(dir, "data")]), ...profiles.map(dir => [dir, dir]),

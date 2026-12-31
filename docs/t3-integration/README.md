@@ -77,7 +77,7 @@ LearnHarness keeps every decision it makes today: which role is active, which to
 
 ### Changes to original files
 
-Seventeen files, including two lines in the main README: 140 added lines and 23 removed. None of them changes the normal app.
+Seventeen files, including two lines in the main README: 144 added lines and 23 removed. The normal app works as before. Only its file tools now also keep the keys of the T3 version closed.
 
 | File | Change |
 |---|---|
