@@ -48,11 +48,12 @@
   function show({ mode, displayMode = mode } = {}) {
     if (displayMode) document.body.dataset.mode = displayMode;
     if (!panel && document.body.dataset.mode !== "fullscreen") {
-      const height = app ? HEIGHT : status.scrollHeight;
+      const height = app ? HEIGHT : Math.ceil(status.getBoundingClientRect().height);
       if (height) send({ method: "ui/notifications/size-changed", params: { height } });
     }
   }
-  if (!panel) new ResizeObserver(() => { if (!app) show(); }).observe(status);
+  const sizes = new ResizeObserver(() => { if (!app && !closed) show(); });
+  let closed = false;
   // The bar shows whether the T3 agent is listening and holds the choice about background work.
   let state, problem, asked, timer, started, reloading, opened, reloads = 0;
   const part = (tag, props) => Object.assign(document.createElement(tag), props);
@@ -96,32 +97,46 @@
       part("button", { textContent: document.body.dataset.mode === "fullscreen" ? "Exit full screen" : "Full screen", onclick: () => act("fullscreen") })]));
   }
   const stopped = error => /thread is not running|LearnHarness stopped|card is no longer connected/i.test(error.message);
+  const starting = error => /LearnHarness is starting|No LearnHarness server runs on this port yet|MCP server is starting/i.test(error.message);
   async function resume() {
+    reloads = 0;
+    // The learner may already have restarted the thread with a message.
+    try { return await connect(); } catch (error) {
+      if (closed) return;
+      if (starting(error)) return reconnect();
+      if (!stopped(error)) return fail(error);
+    }
     status.textContent = "Confirm the message in T3 to resume.";
     try {
       await requests.wake();
     } catch {
-      return paused("To resume, send \"Continue my LearnHarness lesson\" in this thread, then try again.", false);
+      if (!closed) paused('Try again or send "Continue my LearnHarness lesson" in this thread.');
+      return;
     }
     reconnect();
   }
   function paused(message = "This lesson is paused.", wakeAgent = true) {
     status.textContent = message + " ";
-    status.append(part("button", { textContent: "Resume lesson", onclick: wakeAgent ? resume : reconnect }));
+    status.append(part("button", { textContent: wakeAgent ? "Resume lesson" : "Try again", onclick: wakeAgent ? resume : reconnect }));
     show();
   }
   // T3 can accept the message before the new session can answer lesson_card.
   async function reconnect() {
     reloads = 0;
-    for (const wait of [0, 500, 1000, 2000, 4000, 8000]) {
-      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+    const deadline = Date.now() + 60_000;
+    for (let wait = 500; !closed; wait = Math.min(4000, wait * 2)) {
       try { return await connect(); } catch (error) {
-        if (!stopped(error)) return fail(error);
+        if (closed) return;
+        if (!stopped(error) && !starting(error)) return fail(error);
       }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      await new Promise(resolve => setTimeout(resolve, Math.min(wait, remaining)));
     }
-    paused("Still waiting for T3. Send \"Continue my LearnHarness lesson\" in this thread if needed.", false);
+    if (!closed) paused("Still waiting for T3. Send \"Continue my LearnHarness lesson\" in this thread if needed.", false);
   }
   function fail(error) {
+    if (closed) return;
     clearTimeout(timer);
     clearTimeout(reloading);
     document.querySelector("#bar").replaceChildren();
@@ -159,6 +174,7 @@
   async function connect() {
     status.textContent = "Opening LearnHarness...";
     const { url, token, client } = panel ? await openLink() : (await rpc("tools/call", { name: "lesson_card", arguments: {} }))._meta.learnharness;
+    if (closed) return;
     app?.remove();
     app = document.createElement("iframe");
     app.allow = "fullscreen; clipboard-write" + (panel ? "; clipboard-read; microphone" : "");
@@ -184,7 +200,14 @@
       return;
     }
     if (source !== parent || data?.jsonrpc !== "2.0") return;
-    if (data.method === "ui/resource-teardown") { clearTimeout(timer); clearTimeout(reloading); app?.remove(); send({ id: data.id, result: {} }); }
+    if (data.method === "ui/resource-teardown") {
+      closed = true;
+      sizes.disconnect();
+      clearTimeout(timer);
+      clearTimeout(reloading);
+      app?.remove();
+      send({ id: data.id, result: {} });
+    }
     else if (data.method === "ui/notifications/host-context-changed") show(data.params);
     else if (data.method === "ui/notifications/tool-result" && !place) {
       place = data.params.structuredContent;
@@ -198,5 +221,10 @@
     connect().catch(fail);
   } else rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "LearnHarness", version: "0.3.0" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } })
-    .then(({ hostContext }) => { show(hostContext); send({ method: "ui/notifications/initialized" }); }).catch(fail);
+    .then(({ hostContext }) => {
+      if (closed) return;
+      send({ method: "ui/notifications/initialized" });
+      show(hostContext);
+      sizes.observe(status);
+    }).catch(fail);
 </script></body></html>

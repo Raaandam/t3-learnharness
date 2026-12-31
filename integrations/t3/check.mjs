@@ -125,7 +125,7 @@ export async function openCard(t3, browser, session, launch, lost = [], stopped 
   await page.setViewport({ width: 1280, height: 900 });
   await page.setUserAgent({ userAgent: await browser.userAgent() + " Electron/44.13.3" }); // as in T3's desktop app
   const events = { messages: [], links: [], files: [], errors: [], modes: [], heights: [] };
-  let delayed = stopped;
+  let delayed = stopped, declined = false;
   // Drop these requests once, as Chrome does with all that run when the network changes.
   if (lost.length) await page.setRequestInterception(true);
   if (lost.length) page.on("request", request => {
@@ -141,15 +141,25 @@ export async function openCard(t3, browser, session, launch, lost = [], stopped 
     hostContext: () => ({ theme: "light", displayMode: mode, availableDisplayModes: ["inline", "fullscreen"] }),
     readResource: params => session.mcp.readResource(params),
     callTool: async params => {
-      if (stopped && (!events.messages.length || delayed)) {
-        if (events.messages.length) delayed = false;
+      if (stopped && !events.messages.length) {
         throw new Error("The app's thread is not running. Send a message in the thread that created it to use the app again.");
+      }
+      if (delayed) {
+        delayed = false;
+        throw new Error("LearnHarness is starting. Try again.");
       }
       const tool = tools.find(t => t.name === params.name);
       assert(t3.mcpAppToolCallableByApp(tool._meta) && tool.annotations.readOnlyHint, params.name + " would need a confirmation");
       return session.mcp.callTool(params);
     },
-    onSizeChanged({ height }) { events.heights.push(height); }, openLink: async url => { events.links.push(url); }, sendMessage: async text => { events.messages.push(text); },
+    onSizeChanged({ height }) { events.heights.push(height); }, openLink: async url => { events.links.push(url); },
+    sendMessage: async text => {
+      if (stopped && !declined) {
+        declined = true;
+        throw new Error("Declined by the user.");
+      }
+      events.messages.push(text);
+    },
     downloadFile: async files => { // a linked file is read through MCP, as T3 does
       for (const file of files) events.files.push(file._tag === "embedded" ? file
         : { ...file, bytes: Buffer.from((await session.mcp.readResource({ uri: file.uri })).contents[0].blob, "base64") });
@@ -169,13 +179,16 @@ export async function openCard(t3, browser, session, launch, lost = [], stopped 
   if (stopped) {
     const outer = page.mainFrame().childFrames()[0];
     await until(() => outer.evaluate(() => !!document.querySelector("#status button")), "the stopped card");
-    await delay(100);
-    assert(events.heights.at(-1) > 0 && events.heights.at(-1) < 200, "Stopped card heights: " + events.heights);
+    await until(() => events.heights.length, "compact card height");
+    assert(events.heights.every(height => height > 0 && height < 200), "Stopped card heights: " + events.heights);
     assert.deepEqual(events.messages, []);
     await outer.evaluate(() => {
       if (document.querySelector("#status button").textContent !== "Resume lesson") throw new Error("No resume button");
       document.querySelector("#status button").click();
     });
+    await until(() => declined && outer.evaluate(() => !!document.querySelector("#status button")), "retry after declining");
+    assert.deepEqual(events.messages, []);
+    await outer.evaluate(() => document.querySelector("#status button").click());
   }
   // The card can load the app again, so this looks for its frame each time.
   const frame = () => page.frames().find(f => f.url().startsWith("http://127.0.0.1:"));
@@ -214,13 +227,21 @@ export async function checkResume(t3, chrome) {
     const browser = await puppeteer.launch({ headless: true, executablePath: chrome });
     try {
       const agent = await start("codex");
-      const first = await agent.call("lesson_open", { topic: "Resume area lesson" });
-      const lesson = /chat_\w+/.exec(first.text)[0];
-      const launch = await agent.call("lesson_open", { lesson });
-      const card = await openCard(t3, browser, agent, launch, [], true);
+      const launch = await agent.call("lesson_open", { topic: "Resume area lesson" });
+      const lesson = /chat_\w+/.exec(launch.text)[0];
+      const first = await openCard(t3, browser, agent, launch);
+      const turn = await agent.next();
+      await agent.reply(turn.request, [{ tool: "probe", input: question }]);
+      await first.has(question.question);
+      await first.page.close();
+      await agent.close();
+      const fresh = await start("codex");
+      const card = await openCard(t3, browser, fresh, launch, [], true);
       await until(() => card.events.heights.at(-1) === 820, "restored card height");
       assert.deepEqual(card.events.messages, ["Continue my LearnHarness lesson. Call lesson_next."]);
-      await until(() => card.frame.evaluate(id => window.__t3?.place === "/chat/" + id, lesson), "same lesson");
+      await card.has(question.question);
+      const { messages } = await fresh.api("/api/chats/" + lesson);
+      assert.equal(messages.filter(m => m.role === "user").length, 1);
       assert.deepEqual(card.events.errors, []);
       console.log("Stopped card shrank and resumed the saved lesson after one wake request.");
     } finally { await browser.close(); }

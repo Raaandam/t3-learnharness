@@ -62,7 +62,7 @@ Start a new thread afterwards. T3 remembers a server's tools and refreshes the l
 | Codex, Claude Code | In a card in the conversation. "Full screen" enlarges it. "Browser panel" moves it to T3's browser panel. |
 | Antigravity | In T3's browser panel, because T3 has no cards for Antigravity |
 
-Answer questions, practise and review your knowledge graph in the app. The tutor checks for your answer every 45 seconds with Codex or every four minutes with Claude Code. These checks use your subscription. After about ten minutes without an answer, the tutor stops checking.
+Answer questions, practise and review your knowledge graph in the app. The tutor checks for your answer every 45 seconds with Codex or Antigravity and every four minutes with Claude Code. These checks use your subscription. After about ten minutes without an answer, the tutor stops checking.
 
 If the lesson is still visible, answer the question to continue. If the card says the lesson is paused, click **Resume lesson** and confirm the message in T3. The card reconnects to your saved lesson. In the browser panel, send "continue" in the original thread.
 
