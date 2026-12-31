@@ -114,9 +114,9 @@ export function credentialFiles(authFile: string): string[] {
 /** A folder with t3-host.json is a profile of the T3 version. Its keys stay closed in the normal app too, wherever the learner keeps it. */
 function t3Profiles(file: string): typeof otherProfiles {
 	// Keys are in the profile itself or in the data folder of a plugin, two or three levels below.
-	return ["", "../..", "../../.."].map((up) => path.join(path.dirname(file), up))
-		.filter((data) => fsSync.existsSync(/* turbopackIgnore: true */ path.join(data, "t3-host.json")))
-		.map((data) => ({ authFile: path.join(data, "auth.json"), data }));
+	return ["", "../..", "../../.."].map((up) => path.join(/* turbopackIgnore: true */ path.dirname(file), up))
+		.filter((data) => fsSync.existsSync(/* turbopackIgnore: true */ path.join(/* turbopackIgnore: true */ data, "t3-host.json")))
+		.map((data) => ({ authFile: path.join(/* turbopackIgnore: true */ data, "auth.json"), data }));
 }
 
 function isCredentialTemp(absolute: string, directory: string, authBasename: string): boolean {
