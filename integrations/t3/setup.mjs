@@ -79,10 +79,10 @@ function dataFolders() {
 const hasLessons = dir => existsSync(path.join(dir, "chats")) || existsSync(path.join(dir, "graph"));
 
 /** Copy a data folder. Its lessons, graph, settings and plugins keep their format. */
-function importData(given) {
+async function importData(given) {
   const found = given ? [path.resolve(process.env.INIT_CWD ?? ".", given)] : dataFolders();
   if (found.length !== 1) throw new Error(found.length ? "Pick one with --import <folder>:\n" + found.join("\n") : "No LearnHarness data was found. Name the folder with --import <folder>.");
-  const [from] = found.map(dir => existsSync(dir) ? realpathSync(dir) : dir);
+  const [named] = found, from = existsSync(named) ? realpathSync(named) : named;
   if (!hasLessons(from)) throw new Error("There are no LearnHarness lessons in " + from);
   mkdirSync(path.dirname(profile), { recursive: true });
   const target = path.join(realpathSync(path.dirname(profile)), path.basename(profile));
@@ -92,13 +92,22 @@ function importData(given) {
   if (lstatSync(settings, { throwIfNoEntry: false }) && !existsSync(settings)) throw new Error(settings + " is a link that leads nowhere. Repair or remove it, then run this again.");
   if (inside(from, target) || inside(target, from)) throw new Error("T3 already uses this folder, or one is inside the other.");
   const copy = mkdtempSync(profile + "-import-");
-  try { copyData(from, copy); } catch (error) { rmSync(copy, { recursive: true, force: true }); throw error; }
-  if (existsSync(profile)) {
-    const old = profile + "-before-import-" + Date.now();
-    renameSync(profile, old);
-    console.log("The T3 lessons you had are kept in " + old);
+  const old = existsSync(profile) && profile + "-before-import-" + Date.now();
+  let moved;
+  try {
+    copyData(from, copy);
+    // The keys beside this folder stay closed to lessons, also when it is a link.
+    writeFileSync(path.join(copy, "t3-imported.json"), JSON.stringify({ from: [...new Set([named, from])] }));
+    await stopHost(); // T3 can have started it again meanwhile
+    if (old) renameSync(profile, old);
+    moved = old;
+    renameSync(copy, profile);
+  } catch (error) {
+    if (moved) renameSync(old, profile);
+    rmSync(copy, { recursive: true, force: true });
+    throw error;
   }
-  renameSync(copy, profile);
+  if (old) console.log("The T3 lessons you had are kept in " + old);
 }
 function copyData(from, copy) {
   // Keys and sign-ins stay where they are, also those of plugins. T3's agents do the work here.
@@ -128,7 +137,6 @@ function copyData(from, copy) {
     delete chat.settings.thinkingLevel;
     writeFileSync(file, JSON.stringify(chat));
   }
-  writeFileSync(path.join(copy, "t3-imported.json"), JSON.stringify({ from })); // its keys stay closed to lessons
   console.log("Copied " + lessons + " lessons from " + from);
 }
 
@@ -160,7 +168,7 @@ try {
   const PATH = Object.keys(env).find(key => key.toUpperCase() === "PATH");
   env[PATH] = path.dirname(node) + path.delimiter + env[PATH];
   await stopHost();
-  if (wantsImport >= 0) importData(args[wantsImport + 1]);
+  if (wantsImport >= 0) await importData(args[wantsImport + 1]);
   if (!installed(root)) run(process.execPath, [npm, "ci", "--include=dev", "--no-audit", "--no-fund"], env);
   if (!pluginFolders.every(installed)) run(process.execPath, [npm, "run", "plugins:setup"], env);
   run(process.execPath, [npm, "run", "t3:build"], env);

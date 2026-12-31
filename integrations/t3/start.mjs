@@ -30,7 +30,7 @@ export async function runsElsewhere(host, port) {
   if (!host.port || host.port === port) return false;
   return isHost(host).catch(error => {
     if (error.name !== "TimeoutError") return false;
-    try { return process.kill(host.pid, 0); } catch { return false; } // it still starts, or another program has its port
+    try { return host.pid > 0 && process.kill(host.pid, 0); } catch { return false; } // it still starts, or another program has its port
   });
 }
 

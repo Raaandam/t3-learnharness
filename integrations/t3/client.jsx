@@ -10,7 +10,9 @@ import { Button } from "@/components/ui/button";
 import * as screens from "lh:screens"; // every component the original pages show
 import { router, usePlace } from "./next.jsx";
 
-const { boot, tell, post, again } = window.__t3;
+const { boot, tell, again } = window.__t3;
+// Without a connection the bar says so by itself.
+const post = (...args) => window.__t3.post(...args).catch(() => {});
 
 function draw(node) {
   if (Array.isArray(node)) return node.map(draw);
@@ -51,7 +53,7 @@ function CardBar() {
     const choose = ({ source, data }) => {
       if (source !== parent) return;
       if (data?.learnharness === "background") void post("/__t3/background", { key: data.key, on: data.on });
-      if (data?.learnharness === "wake") void post("/__t3/wake", { id: data.id }).then(res => res.json()).then(({ first }) => { if (first) tell({ learnharness: "wake" }); });
+      if (data?.learnharness === "wake") void post("/__t3/wake", { id: data.id }).then(res => res?.json()).then(answer => { if (answer?.first) tell({ learnharness: "wake" }); });
       if (data?.learnharness === "panel") void post("/__t3/to-panel", { path: at.current });
     };
     addEventListener("message", choose);

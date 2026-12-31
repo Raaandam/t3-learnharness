@@ -4,6 +4,9 @@ const place = JSON.parse(decodeURIComponent(location.hash.slice(1)) || "{}");
 const { token, client, card } = place;
 const tell = data => parent.postMessage(data, "*");
 tell({ learnharness: "started" });
+// T3's desktop app is an Electron window too. The original would take it for its own, and keep the side panels
+// of a narrow card shut until that window grows.
+Object.defineProperty(navigator, "userAgent", { value: navigator.userAgent.replace(/ ?Electron\/\S+/, "") });
 const uploads = new Map(); // attached files on their way to the local server, by the ID in their path
 // A browser opens at most six connections to one address, and every card keeps some open. So each one uses
 // a name of its own for this PC. Browsers keep every name that ends in .localhost on the same computer.
@@ -164,12 +167,13 @@ const desktop = {
 
 let boot, response;
 try {
-  response = await fetch("/__t3/boot").catch(async () => {
+  const first = fetch("/__t3/boot").then(res => { if (!res.ok && res.status !== 403) throw new Error("Something between answered."); return res; });
+  response = await first.catch(async () => {
     const own = name;
     name = undefined;
     const answer = await fetch("/__t3/boot");
     // Either this browser has no such names, or the network just changed.
-    name = await nativeFetch("http://" + own + ":" + location.port + "/__t3/hello").then(() => own, () => undefined);
+    name = await nativeFetch("http://" + own + ":" + location.port + "/__t3/hello").then(res => res.ok ? own : undefined, () => undefined);
     return answer;
   });
   if (response.ok) boot = await response.json();

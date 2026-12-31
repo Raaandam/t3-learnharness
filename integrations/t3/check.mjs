@@ -122,6 +122,7 @@ export async function openCard(t3, browser, session, launch, lost = []) {
   assert.deepEqual(csp, { frameDomains: ["http://127.0.0.1:" + session.profile.port] });
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
+  await page.setUserAgent({ userAgent: await browser.userAgent() + " Electron/44.13.3" }); // as in T3's desktop app
   const events = { messages: [], links: [], files: [], errors: [], modes: [] };
   // Drop these requests once, as Chrome does with all that run when the network changes.
   if (lost.length) await page.setRequestInterception(true);
@@ -569,7 +570,16 @@ export async function checkRelay() {
   await delay(20);
   assert(!(await old.next("y", { wait: 20 })).workers);
   assert.equal((await old.next("x", { wait: 20 })).workers[0].job, "moved");
-  assert.deepEqual([old.claim("x", "1"), old.claim("x", "1"), old.claim("y", "1"), old.claim("x", "2")], [true, false, true, true], "one card per thread asks T3 to continue");
+  const cards = new Relay({ file: file + ".cards", titleOf: key => key });
+  cards.connect("x", "claude-code");
+  for (const lesson of ["chat_five", "chat_six"]) {
+    cards.own("x", lesson);
+    void cards.stream({ provider: "t3", id: "agent", api: "t3-agent" }, { messages: [] }, { sessionId: lesson });
+  }
+  await delay(20);
+  const [first, second] = cards.status("x").ready;
+  assert.deepEqual([first, first, second, first].map(id => cards.claim("x", id)), [true, false, true, false], "the cards of a thread ask T3 once per request");
+  await rm(file + ".cards");
   // An answer that the original refuses doesn't move the lesson and stops nothing. An accepted one does.
   await old.for("y", async () => ({ ok: false }), one);
   assert(old.status("x").automation[one].on);
@@ -796,6 +806,14 @@ export async function checkGraph(t3, chrome) {
       for (const other of await Promise.all([1, 2, 3, 4].map(() => openCard(t3, browser, agent, launch)))) await other.has("CHAINS");
       await card.press("Chains");
       await card.has("1 chain · 2 nodes");
+      // A narrow card keeps its sidebar.
+      await card.page.evaluate(() => { document.querySelector("iframe").style.width = "700px"; });
+      await delay(500);
+      await until(() => card.frame.evaluate(() => {
+        const link = [...document.querySelectorAll("a, button")].find(e => /create a new teaching session/i.test(e.innerText));
+        const { left, top, width, height } = link.getBoundingClientRect();
+        return link.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+      }), "the sidebar of a narrow card", 5000);
       assert.deepEqual(card.events.errors, []);
     } finally { await browser.close(); }
     console.log("Graph: notes import, extraction, separate review, practice from the graph and session evidence passed.");

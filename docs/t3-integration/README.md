@@ -41,7 +41,7 @@ flowchart TD
   THREAD <-->|"MCP tools"| MCP["server.mjs, one per T3 session"]
   HELPERS <-->|"MCP tools"| MCP
   CARD -->|"original pages, private token"| HOST
-  MCP <--> HOST["host.mjs, one per computer"]
+  MCP <--> HOST["host.mjs, one per data folder"]
   subgraph LH["Original LearnHarness code"]
     HOST --> ROUTES["API routes, turn service, jobs, plugins"]
     ROUTES --> PI["Pi agent loop and checked tools"]

@@ -11,10 +11,10 @@ import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { homedir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { register } from "tsx/esm/api";
 import { readRecord, Relay } from "./relay.mjs";
-import { runsElsewhere } from "./start.mjs";
 
 const [dataDir, port] = [path.resolve(process.argv[2]), Number(process.argv[3])];
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -53,8 +53,10 @@ for (const address of ["127.0.0.1", "::1"]) {
 // T3 sessions use this token, also after a restart. Cards and panels get one that ends with this process.
 const hostFile = path.join(dataDir, "t3-host.json");
 const last = readRecord(hostFile);
-if (await runsElsewhere(last, port)) {
-  console.error("LearnHarness already runs with this data on port " + last.port + ".");
+// Two servers on different ports would overwrite each other's lessons. This lock ends with the process, also after a crash.
+const lock = new DatabaseSync(path.join(dataDir, "t3-lock.sqlite"), { timeout: 2000 });
+try { lock.exec("BEGIN EXCLUSIVE"); } catch {
+  console.error("LearnHarness already runs with this data on port " + readRecord(hostFile).port + ".");
   process.exit(0);
 }
 const token = /^[0-9a-f]{64}$/.test(last.token) ? last.token : randomBytes(32).toString("hex");
@@ -141,9 +143,10 @@ const page = router(Object.entries(pages));
 const apps = process.platform === "win32" ? process.env.APPDATA ?? path.join(homedir(), "AppData/Roaming") : process.platform === "darwin"
   ? path.join(homedir(), "Library/Application Support") : process.env.XDG_CONFIG_HOME ?? path.join(homedir(), ".config");
 const real = file => { try { return realpathSync(file); } catch { return file; } };
-const replaced = readdirSync(path.dirname(dataDir)).filter(name => name.startsWith(path.basename(dataDir) + "-before-import-")).map(name => path.join(path.dirname(dataDir), name));
-for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")].map(dir => [dir, path.join(dir, "data")]), ...[path.join(root, "integrations/t3/data/app"), ...replaced].map(dir => [dir, dir]),
-  ...[dataDir, ...replaced].map(dir => readRecord(path.join(dir, "t3-imported.json")).from).filter(Boolean).flatMap(from => [[from, from], [path.dirname(from), from]])]) {
+const profiles = [dataDir, path.join(root, "integrations/t3/data/app")].flatMap(dir => [dir, ...(existsSync(path.dirname(dir)) ? readdirSync(path.dirname(dir)) : [])
+  .filter(name => name.startsWith(path.basename(dir) + "-before-import-")).map(name => path.join(path.dirname(dir), name))]);
+for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")].map(dir => [dir, path.join(dir, "data")]), ...profiles.map(dir => [dir, dir]),
+  ...profiles.map(dir => readRecord(path.join(dir, "t3-imported.json")).from ?? []).flat().flatMap(from => [[from, from], [path.dirname(from), from]])]) {
   // The folder, its data and each file can be links.
   for (const place of new Set([dir, real(dir)])) otherProfiles.push({ authFile: path.join(place, "auth.json"), data: place === dir ? data : real(data) }, { authFile: path.join(place, "auth.json"), data: real(data) });
   for (const file of credentialFiles(path.join(dir, "auth.json"))) if (real(file) !== file) otherPrivate.push({ folder: real(file) });
@@ -295,7 +298,10 @@ const agentCalls = {
     relay.own(client, place.lesson);
     return { ...place, panel: panelLink(client, place.path) };
   },
-  lessons: () => ({ lessons: lh.listChats().slice(0, 50).map(({ id, title, kind }) => ({ lesson: id, title, mode: kind ?? "teach" })) }),
+  lessons(client, { offset = 0 }) {
+    const all = lh.listChats(), end = offset + 50;
+    return { lessons: all.slice(offset, end).map(({ id, title, kind }) => ({ lesson: id, title, mode: kind ?? "teach" })), ...(all.length > end ? { older: "Call lesson_list with offset " + end + "." } : {}) };
+  },
 };
 
 async function lessonFor({ topic, mode, lesson }) {

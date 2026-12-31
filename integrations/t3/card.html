@@ -66,8 +66,8 @@
     const away = agent === "away" && waiting;
     const slow = agent === "working" && waiting && Date.now() - since > 90000;
     clearTimeout(timer);
-    // Ask T3 once per request. T3 shows its own confirmation.
-    if (!panel && away && asked !== waiting) timer = setTimeout(() => { asked = waiting; ask({ learnharness: "wake", id: waiting }); }, 1500);
+    // Ask T3 once per request. T3 shows its own confirmation, and closes full screen only for the card that asks.
+    if (!panel && away && asked !== waiting) timer = setTimeout(() => { asked = waiting; ask({ learnharness: "wake", id: waiting }); }, document.body.dataset.mode === "fullscreen" ? 1000 : 1500);
     else if (agent === "working" && waiting && !slow) timer = setTimeout(draw, Math.max(1000, since + 90100 - Date.now()));
     // One choice per lesson. Outside a lesson, the ones for imported notes and plugins, once they were used.
     const choices = lesson ? [[lesson, "in this lesson"]] : shared.filter(([key]) => automation[key]);

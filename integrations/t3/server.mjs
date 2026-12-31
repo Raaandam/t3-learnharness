@@ -131,7 +131,7 @@ tool("lesson_read", "Continue a long LearnHarness request at the given offset.",
 tool("lesson_stop", "Report a LearnHarness helper that could not finish.",
   { job: z.string().max(100), reason: z.enum(["error", "quota", "cancelled", "provider"]), detail: z.string().max(300).default("The helper did not finish.") }, write,
   async input => answer(await ask("stop", input)));
-tool("lesson_list", "List saved LearnHarness lessons, newest first.", {}, read, async () => answer(await ask("lessons", {})));
+tool("lesson_list", "List saved LearnHarness lessons, newest first, 50 at a time.", { offset: z.int().nonnegative().optional() }, read, async input => answer(await ask("lessons", input)));
 // The access token goes to the card in _meta, which is not part of what the agent reads.
 tool("lesson_card", "Connect the LearnHarness card. Only the card can use this.", {}, { ...read, _meta: { ui: { visibility: ["app"] } } }, async () => {
   const { token } = JSON.parse(await textOf(await request(await connect(), "/__t3/page-token")));
