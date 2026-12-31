@@ -47,6 +47,7 @@ import { copyImmutableData, pendingPluginQuestionOf, pluginQuestionCallsOf } fro
 import { pluginQuestionOccurrenceKey, samePluginQuestionOccurrence, type PluginQuestionAnswerState, type PluginSavedQuestionSnapshot, type PluginQuestionOccurrence } from "../src/core/index.ts";
 
 import type { PluginSavedProblemSnapshot, PluginProblemSubmissionState } from "../src/core/index.ts";
+import { restoreLessonDraft, saveLessonDraft } from "./lesson-draft";
 import { ClipboardImageDraft } from "./clipboard-images";
 import { bindStoredReadContents } from "./stored-read-images";
 import { sessionKindRefusal, type SessionKindAdmission } from "./session-kind-admission";
@@ -1276,18 +1277,24 @@ export class SessionModel {
 		this.setStatus("ready");
 	}
 
-	/** Submission snapshots outlive the dock, not the session mount. */
+	/** T3 can remount the whole session when the learner changes threads. */
 	questionDraft(questionKey: string): QuestionDraft | undefined {
+		if (process.env.LH_T3 && !this.questionDrafts.has(questionKey)) {
+			const restored = restoreLessonDraft(this.chatId, questionKey);
+			if (restored) this.questionDrafts.set(questionKey, restored);
+		}
 		return this.questionDrafts.get(questionKey);
 	}
 
 	saveQuestionDraft(questionKey: string, draft: Partial<QuestionDraft>): void {
-		this.questionDrafts.set(questionKey, { ...this.questionDrafts.get(questionKey), ...draft });
+		const merged = { ...this.questionDraft(questionKey), ...draft };
+		this.questionDrafts.set(questionKey, merged);
+		if (process.env.LH_T3) saveLessonDraft(this.chatId, questionKey, merged);
 	}
 
-	/** Same lifetime and question key as the existing in-memory form draft. */
+	/** Images stay in memory even when T3 saves the text. */
 	questionImageDraft(questionKey: string): ClipboardImageDraft {
-		const draft = this.questionDrafts.get(questionKey) ?? {};
+		const draft: NativeQuestionDraft = this.questionDraft(questionKey) ?? {};
 		const clipboard = draft.clipboard ??= new ClipboardImageDraft();
 		this.questionDrafts.set(questionKey, draft);
 		return clipboard;

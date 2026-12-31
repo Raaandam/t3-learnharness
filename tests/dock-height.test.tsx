@@ -356,6 +356,29 @@ describe("measured question/practice DOM and observer lifecycle", () => {
 });
 
 describe("wheel routing — question, short-window content, then transcript", () => {
+	it("lets the T3 conversation scroll at both edges of the embedded lesson", () => {
+		const root = document.createElement("div");
+		const transcript = document.createElement("div");
+		const original = Object.getOwnPropertyDescriptor(window, "origin");
+		Object.defineProperty(window, "origin", { configurable: true, value: "null" });
+		try {
+			Object.defineProperties(transcript, { scrollHeight: { value: 600 }, clientHeight: { value: 400 } });
+			const wheel = (deltaY: number) => {
+				let prevented = false;
+				forwardDockWheel({ target: root, deltaY, preventDefault() { prevented = true; } } as unknown as WheelEvent, root, transcript);
+				return prevented;
+			};
+			transcript.scrollTop = 0;
+			assert.equal(wheel(-30), false);
+			assert.equal(wheel(30), true);
+			transcript.scrollTop = 200;
+			assert.equal(wheel(30), false);
+			assert.equal(wheel(-30), true);
+		} finally {
+			if (original) Object.defineProperty(window, "origin", original);
+			else Reflect.deleteProperty(window, "origin");
+		}
+	});
 	it("keeps native wheel input in the question and then the whole-content viewport", () => {
 		const root = document.createElement("div");
 		root.innerHTML = '<div data-viewport style="overflow-y:auto"><div data-question style="overflow-y:auto"><span>text</span></div></div>';

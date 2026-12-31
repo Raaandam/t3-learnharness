@@ -224,6 +224,11 @@ export function forwardDockWheel(event: WheelEvent, root: HTMLElement, transcrip
 		if (n.scrollHeight - n.clientHeight < 2) continue;
 		if (event.deltaY < 0 ? n.scrollTop > 0 : n.scrollTop < n.scrollHeight - n.clientHeight - 0.5) return;
 	}
+	// At the end of a lesson the browser can scroll the surrounding T3 conversation.
+	if (window.origin === "null" && window.parent !== window) {
+		const remaining = event.deltaY < 0 ? transcript.scrollTop : transcript.scrollHeight - transcript.clientHeight - transcript.scrollTop;
+		if (remaining <= 0.5 || event.ctrlKey) return;
+	}
 	event.preventDefault();
 	transcript.scrollTop += event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? transcript.clientHeight : 1);
 }

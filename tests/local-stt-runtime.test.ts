@@ -23,6 +23,7 @@ function fixture(overrides: Parameters<typeof createLocalTranscriber>[0] = {}) {
 	const children: FakeWorker[] = [];
 	const transcriber = createLocalTranscriber({ ...overrides, forkImpl(_path, _args, opts: ForkOptions) {
 		assert.equal(opts.serialization, "advanced");
+		assert.ok("windowsHide" in opts && opts.windowsHide === true);
 		assert.deepEqual(opts.execArgv, []);
 		const child = new FakeWorker();
 		children.push(child);

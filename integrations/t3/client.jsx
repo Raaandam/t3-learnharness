@@ -1,6 +1,7 @@
 // The original LearnHarness screens for the T3 lesson card.
 import { createElement, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { loadLessonDraft } from "@/components/lesson-draft";
 import { AppShell, SidebarProvider } from "@/components/sidebar";
 import { ActivityProvider } from "@/components/activity-dock";
 import { ServerEventsProvider } from "@/components/server-events";
@@ -29,7 +30,10 @@ function Page() {
     fetch("/__t3/page?path=" + encodeURIComponent(href)).then(res => res.json()).then(next => {
       if (!live) return;
       if (next.redirect) router.replace(next.redirect);
-      else setPage({ ...next, href, visit });
+      else {
+        loadLessonDraft(next.draft);
+        setPage({ ...next, href, visit });
+      }
     }).catch(() => live && setPage({ failed: true }));
     return () => { live = false; };
   }, [href, visit]);
@@ -43,6 +47,12 @@ function CardBar() {
   const { href } = usePlace();
   const [status, setStatus] = useState();
   const [look, setLook] = useState();
+  const [failedSave, setFailedSave] = useState(false);
+  useEffect(() => {
+    const failed = () => setFailedSave(true);
+    window.addEventListener("lh:draft-save-failed", failed);
+    return () => window.removeEventListener("lh:draft-save-failed", failed);
+  }, []);
   const at = useRef();
   at.current = again(href);
   useEffect(() => {
@@ -69,7 +79,10 @@ function CardBar() {
     const { backgroundColor, color, colorScheme } = getComputedStyle(document.body);
     tell({ learnharness: "status", status, lesson: /^\/chat\/(chat_[\w-]+)/.exec(href)?.[1], style: { backgroundColor, color, colorScheme } });
   }, [status, href, look]);
-  return null;
+  return failedSave ? <div role="alert" className="fixed top-2 left-2 z-50 rounded bg-background p-2 text-destructive">
+    Could not save your draft. Copy it before leaving.
+    <button className="ml-2 underline" onClick={() => setFailedSave(false)}>Dismiss</button>
+  </div> : null;
 }
 
 createRoot(document.querySelector("#root")).render(

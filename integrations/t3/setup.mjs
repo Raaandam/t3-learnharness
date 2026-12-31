@@ -175,6 +175,10 @@ try {
   await stopHost();
   if (wantsImport >= 0) await importData(args[wantsImport + 1]);
   if (!installed(root)) run(process.execPath, [npm, "ci", "--include=dev", "--no-audit", "--no-fund"], env);
+  if (process.platform === "win32" && process.env.LH_T3_PREVIEW_ONLY !== "1") {
+    try { run(node, [path.join(root, "node_modules/electron/install.js")], env); }
+    catch { console.warn("Electron could not install. Browser panel will open in T3."); }
+  }
   if (!pluginFolders.every(installed)) run(process.execPath, [npm, "run", "plugins:setup"], env);
   run(process.execPath, [npm, "run", "t3:build"], env);
   await stopHost(); // T3 can have started the old version meanwhile

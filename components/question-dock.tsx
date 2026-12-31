@@ -488,6 +488,14 @@ function QuestionDockForm({
 	// deliberate (the same number, the same meaning). The dock unmounts
 	// between questions, so each question starts fresh at 50.
 	const [confIdx, setConfIdx] = useState<number>(initialDraft?.confidenceIndex ?? DEFAULT_CONFIDENCE_INDEX);
+	const lastValues = useRef({ sel, thinking, other, text, confIdx });
+	useLayoutEffect(() => {
+		if (!process.env.LH_T3 || !onSaveDraft) return;
+		const prev = lastValues.current;
+		if (prev.sel === sel && prev.thinking === thinking && prev.other === other && prev.text === text && prev.confIdx === confIdx) return;
+		lastValues.current = { sel, thinking, other, text, confIdx };
+		onSaveDraft({ selection: sel, thinking, other, text, confidenceIndex: confIdx });
+	}, [sel, thinking, other, text, confIdx, onSaveDraft]);
 	const selectMode: SelectMode = qd.mode === "multi-select" ? "multi-select" : "single-select";
 
 	// The PRIMARY dictation input (owner, STT round 1): while a question

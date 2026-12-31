@@ -37,7 +37,7 @@ class Session {
     await session.mcp.connect(new StdioClientTransport({ command: process.execPath, stderr: "inherit", cwd: tmpdir(),
       args: [fileURLToPath(new URL("server.mjs", import.meta.url))],
       // A key on this PC must never reach LearnHarness.
-      env: { ...process.env, GEMINI_API_KEY: "must-stay-unused", T3CODE_THREAD_ID: thread, LH_T3_DATA_DIR: profile.dir, LH_T3_PORT: String(profile.port), LH_T3_WAIT_MS: "4000" } }));
+      env: { ...process.env, LH_T3_PREVIEW_ONLY: "1", GEMINI_API_KEY: "must-stay-unused", T3CODE_THREAD_ID: thread, LH_T3_DATA_DIR: profile.dir, LH_T3_PORT: String(profile.port), LH_T3_WAIT_MS: "4000" } }));
     return session;
   }
   send(name, args = {}) { return this.mcp.callTool({ name, arguments: args }); }
@@ -238,6 +238,10 @@ export async function checkResume(t3, chrome) {
       await agent.reply(turn.request, [{ tool: "probe", input: question }]);
       await first.has(question.question);
       await until(() => first.page.mainFrame().childFrames()[0].evaluate(() => document.querySelector("#bar input")?.checked), "lesson helpers enabled by default");
+      const thinking = '[data-testid="thinking-field"] [contenteditable=true], [data-testid="thinking-field"] textarea';
+      await first.press("It doubles");
+      await first.frame.click(thinking);
+      await first.page.keyboard.type("I have not submitted this");
       await first.page.close();
       await agent.close();
       const fresh = await start("codex");
@@ -245,6 +249,7 @@ export async function checkResume(t3, chrome) {
       await until(() => card.events.heights.at(-1) === 820, "restored card height");
       assert.deepEqual(card.events.messages, ["Continue my LearnHarness lesson. Call lesson_next."]);
       await card.has(question.question);
+      assert.equal(await card.frame.$eval(thinking, field => field.value ?? field.innerText), "I have not submitted this");
       const { messages } = await fresh.api("/api/chats/" + lesson);
       assert.equal(messages.filter(m => m.role === "user").length, 1);
       assert.deepEqual(card.events.errors, []);

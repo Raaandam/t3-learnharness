@@ -93,7 +93,7 @@
       ...held.filter(({ key }) => !choices.some(([shown]) => shown === key)).map(({ key, title }) =>
         part("button", { textContent: "Allow background work for " + title, onclick: () => allow(key, true) })),
       ...labels,
-      ...(panel ? [] : [part("button", { textContent: "Browser panel", title: "Opens LearnHarness in T3's browser panel, where you can use your microphone.",
+      ...(panel ? [] : [part("button", { textContent: "Browser panel", title: "Open this lesson in a separate window on Windows or in the T3 browser panel.",
         onclick: () => ask({ learnharness: "panel" }) }),
       part("button", { textContent: document.body.dataset.mode === "fullscreen" ? "Exit full screen" : "Full screen", onclick: () => act("fullscreen") })]));
   }

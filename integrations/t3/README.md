@@ -59,7 +59,7 @@ Start a new thread afterwards. T3 remembers a server's tools and refreshes the l
 
 | Agent | Where the app appears |
 |---|---|
-| Codex, Claude Code | In a card in the conversation. "Full screen" enlarges it. "Browser panel" moves it to T3's browser panel. |
+| Codex, Claude Code | In a card in the conversation. "Full screen" enlarges it. On Windows, "Browser panel" opens the same lesson in a movable Electron window. Click it again to bring the window forward. If Electron is unavailable, the lesson opens in the T3 browser panel. |
 | Antigravity | In T3's browser panel, because T3 has no cards for Antigravity |
 
 Answer questions, practise and review your knowledge graph in the app. The tutor checks for your answer every 45 seconds with Codex or Antigravity and every four minutes with Claude Code. These checks use your subscription. After about ten minutes without an answer, the tutor stops checking.
@@ -72,9 +72,11 @@ If the lesson is still visible, answer the question to continue. If the card say
 
 If a helper hits a usage limit, stops responding, or is canceled in T3, the lesson stays paused for background work until you turn it back on. Stopping one job inside LearnHarness stops only that job. Side questions and history summaries can still use helpers. Standalone note imports and plugins still require separate permission for each provider.
 
+**Unfinished answers.** LearnHarness saves your text, dictated words, choices and confidence in `t3-drafts.json` in the local lesson data folder. Reopening the same question restores them. The draft excludes audio and attachments. LearnHarness clears it when the lesson records an answer or dismissal.
+
 **Voice.** On 64-bit Windows, click **Dictate** in the lesson card. LearnHarness asks once before it uses the default Windows microphone. Choose **Yes** to remember access on this PC. Click **Stop** to transcribe or press **Esc** to discard the recording. The recorder stops when the card disconnects or after ten minutes. To revoke permission, open **Settings**, then **Providers** and **Dictation**, and click **Revoke access**.
 
-Your selected engine receives the audio. Choose a local Parakeet model to keep it on this PC. Cloud engines send audio to their provider. On other platforms, open **Browser panel** for dictation. The panel uses its own browser microphone permission on every platform.
+Your selected engine receives the audio. Choose a local Parakeet model to keep it on this PC. Cloud engines send audio to their provider. On other platforms, open **Browser panel** for dictation. The separate Windows window uses the same permission as the card. The T3 browser panel uses browser microphone permission.
 
 **Files.** The paperclip and drag and drop accept files, and folders with up to 2,000 files. T3 doesn't tell a page where a file is stored, so LearnHarness works with a copy in `t3-files` in its data folder. Known key files and folders, such as `.env` and `.ssh`, are not copied. A single key file from such a folder is copied if you attach it by itself. If you limit file access to some folders in the settings, a lesson can still read the files you attached to it. T3 asks before it saves a file from the card and refuses files above 25 MB. Save those from the browser panel. Deleting a lesson keeps the copies of its files, so delete them in `t3-files` too if you want them gone.
 

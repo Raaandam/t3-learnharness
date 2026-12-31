@@ -1,5 +1,7 @@
 // Runs the original LearnHarness server code and pages on this PC for the T3 lesson card.
 // server.mjs starts it when a T3 session needs it. It ends a minute after the last session, card and panel closed.
+import { questionDrafts } from "./drafts.mjs";
+import { createPanelLauncher } from "./panel-window.mjs";
 import { microphone } from "./microphone.mjs";
 import http from "node:http";
 import path from "node:path";
@@ -67,6 +69,7 @@ try { lock.exec("BEGIN EXCLUSIVE"); } catch (error) {
 process.on("exit", () => lock.close()); // without a use, Node would clean the lock up soon
 const last = readRecord(hostFile);
 const token = /^[0-9a-f]{64}$/.test(last.token) ? last.token : randomBytes(32).toString("hex");
+const openWindow = createPanelLauncher(root, dataDir, origin);
 const nativeMic = process.platform === "win32" && process.arch !== "ia32" ? microphone(dataDir) : undefined;
 const pageToken = randomBytes(32).toString("hex");
 writeFileSync(hostFile + ".tmp", JSON.stringify({ port, token, pid: process.pid }), { mode: 0o600 });
@@ -80,6 +83,9 @@ const relay = new Relay({ file: path.join(dataDir, "t3-background.json"),
   ...(process.env.LH_T3_IDLE_MS ? { idleMs: Number(process.env.LH_T3_IDLE_MS) } : {}) });
 installT3Host(relay);
 lh = await import("../../src/server/index.ts");
+const { pendingQuestionOf, CONFIDENCE_STOPS } = await import("../../src/core/index.ts");
+const drafts = questionDrafts(path.join(dataDir, "t3-drafts.json"),
+  id => pendingQuestionOf(lh.getChat(id)?.messages ?? []), CONFIDENCE_STOPS.length);
 // The original looks for its own provider sign-ins, also only to list models. T3's agents do the work here, so it never reads any.
 const { setJobRespawn, setTurnRunner } = await import("../../src/server/jobs.ts");
 const { configureWebSubscriptionRuntime } = await import("../../src/agent/subscription-runtime.ts");
@@ -244,7 +250,7 @@ async function renderPage(res, href, client) {
       const all = url.searchParams.getAll(k);
       return [k, all.length > 1 ? all : all[0]];
     }));
-    sendJson(res, { page: element(await found.value({ params: Promise.resolve(found.params), searchParams: Promise.resolve(searchParams) })) });
+    sendJson(res, { draft: lesson ? drafts.read(lesson) : undefined, page: element(await found.value({ params: Promise.resolve(found.params), searchParams: Promise.resolve(searchParams) })) });
   } catch (error) {
     if (!isNotFound(error)) throw error;
     sendJson(res, error.redirect ? { redirect: error.redirect } : { notFound: true });
@@ -284,6 +290,10 @@ async function callApi(req, res, url, client) {
       writeFileSync(sentFile + ".tmp", JSON.stringify(sent));
       renameSync(sentFile + ".tmp", sentFile);
     }
+  }
+  if (response.ok && key && (req.method === "DELETE" || url.pathname === "/api/chat" || url.pathname.endsWith("/dismiss"))) {
+    // Check the saved question after the server accepts an answer or dismissal.
+    drafts.read(key);
   }
   if (response.ok && req.method === "PUT" && url.pathname === "/api/settings/agent") relay.refreshLimit();
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...cors });
@@ -384,7 +394,8 @@ async function handle(req, res) {
   url.searchParams.delete("t3token");
   url.searchParams.delete("t3client");
   if (pathname === "/__t3/microphone") {
-    if (!nativeMic || req.headers.origin !== "null" || !same(req.headers["x-lh-t3"], pageToken) || !client)
+    const desktopWindow = req.headers.origin === origin && req.headers["user-agent"]?.includes("LearnHarnessWindow/1");
+    if (!nativeMic || (!desktopWindow && req.headers.origin !== "null") || !same(req.headers["x-lh-t3"], pageToken) || !client)
       return sendJson(res, { error: "Microphone access requires a connected Windows lesson card." }, 403);
     return nativeMic(req, res, client, cors);
   }
@@ -428,6 +439,10 @@ async function handle(req, res) {
       return sendJson(res, {});
     }
     case "/__t3/page": return renderPage(res, url.searchParams.get("path"), client);
+    case "/__t3/draft": {
+      if (req.method !== "POST") return sendJson(res, {}, 405);
+      return sendJson(res, {}, drafts.save(await jsonOf(req)) ? 200 : 409);
+    }
     case "/__t3/storage": {
       const { key, value, partial } = await jsonOf(req);
       if (value === null) delete storage[key];
@@ -457,6 +472,14 @@ async function handle(req, res) {
     }
     case "/__t3/to-panel": {
       const { path } = await jsonOf(req);
+      if (req.method !== "POST" || !client || !same(req.headers["x-lh-t3"], pageToken) || typeof path !== "string" || !path.startsWith("/"))
+        return sendJson(res, { error: "Open the panel from the lesson card." }, 403);
+      if (process.platform === "win32" && process.env.LH_T3_PREVIEW_ONLY !== "1") {
+        const link = panelLink(client, path);
+        const opened = await openWindow(client, path, link).catch(() => false);
+        if (opened) return sendJson(res, {});
+        links.delete(link.split("#")[1]);
+      }
       relay.note(client, "Your reply was saved. The learner wants LearnHarness in T3's browser panel. Open " + panelLink(client, path) + " with T3's preview_open tool, then call lesson_next.");
       return sendJson(res, {});
     }

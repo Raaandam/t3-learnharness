@@ -2478,7 +2478,11 @@ export function Chat({
 					requiresReveal={requiresReveal}
 					readingThinking={readingThinkingSeed.value}
 					readingThinkingRevision={readingThinkingSeed.revision}
-					onReadingThinking={(value) => { applyReadingThinking(value); if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value; }}
+					onReadingThinking={(value) => {
+						applyReadingThinking(value);
+						if (pendingPlugin) pluginQuestionDraft(pendingPlugin).readingThinking = value;
+						else if (process.env.LH_T3 && pending) saveQuestionDraft(pending.key, { readingThinking: value });
+					}}
 					phase={phases.at(-1) ?? "probe"}
 					turns={turns}
 					contextTokens={contextTokens}

@@ -71,10 +71,11 @@ export function createLocalTranscriber(options: LocalTranscriberOptions = {}) {
 	}
 
 	function start(): Worker {
-		const proc = spawn(/* turbopackIgnore: true */ workerPath, [], {
-			env: transcriberEnv(process.env), execArgv: [], serialization: "advanced",
+		const settings: ForkOptions & { windowsHide: true } = {
+			env: transcriberEnv(process.env), execArgv: [], serialization: "advanced", windowsHide: true,
 			stdio: ["ignore", "ignore", "ignore", "ipc"],
-		});
+		};
+		const proc = spawn(/* turbopackIgnore: true */ workerPath, [], settings);
 		let close!: () => void;
 		const current: Worker = { proc, stopping: false, closed: new Promise<void>((resolve) => { close = resolve; }) };
 		proc.on("message", (message: Reply) => {
