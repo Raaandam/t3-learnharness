@@ -38,7 +38,7 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/Raaandam/t3-learnharness/main/integrations/t3/install.ps1 | iex
 ```
 
-Then paste the sentence it prints into a T3 thread. [What you need and how to use it](integrations/t3/README.md)
+Paste the instructions the installer prints into a T3 thread that can change environment settings. Once the agent confirms LearnHarness is available to **all projects** in that environment, start a **new thread** in any project and ask it to teach you a topic with LearnHarness. [Setup and troubleshooting](integrations/t3/README.md)
 
 For the desktop app, use the [original LearnHarness](https://learnharness.ai).
 

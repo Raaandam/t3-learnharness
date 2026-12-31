@@ -183,12 +183,14 @@ try {
   const variables = Object.entries({ LH_T3_DATA_DIR: process.env.LH_T3_DATA_DIR && profile, LH_T3_PORT: process.env.LH_T3_PORT }).filter(([, value]) => value);
   console.log(`
 LearnHarness works on this PC. T3 Code needs to know about it.
-Paste this into any T3 thread, once and again whenever the command below changes:
+Paste the following instructions into a T3 thread with permission to change environment settings.
+Repeat this step if the command, arguments or environment variables change.
 
-  Use t3_mcp_server_update to add the MCP server "learnharness" to this environment,
-  with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}]${variables.length ? ",\n  and the environment variables " + JSON.stringify(Object.fromEntries(variables)) : ""}.
+  Register or update LearnHarness for all projects in this T3 environment.
+  Use t3_mcp_server_update without projectId, then verify with t3_mcp_servers_read without projectId.
+  The MCP server name is "learnharness", with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}]${variables.length ? ",\n  and the environment variables " + JSON.stringify(Object.fromEntries(variables)) : ""}.
 
-Then start a new thread and write: Teach me something with LearnHarness.`);
+After verification, start a new thread in any project and write: Teach me something with LearnHarness.`);
 } catch (error) {
   console.error("\nSetup stopped. " + error.message);
   process.exitCode = 1;

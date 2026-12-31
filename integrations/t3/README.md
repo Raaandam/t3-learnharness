@@ -25,9 +25,13 @@ irm https://raw.githubusercontent.com/Raaandam/t3-learnharness/main/integrations
 
 This puts LearnHarness in the folder `t3-learnharness` in your user folder. To choose another place, set `LEARNHARNESS_DIR` to a folder that doesn't exist yet, for example `$env:LEARNHARNESS_DIR = "D:\t3-learnharness"` in PowerShell. Keep the folder where it is afterwards, because T3 starts LearnHarness from there.
 
-It takes about six minutes. It downloads and installs LearnHarness and its five core plugins, builds the app, starts it once to test it, and prints one sentence. Paste that sentence into any T3 thread. It tells the agent to register the MCP server `learnharness`. You can also add the printed command yourself under Settings → Tools → MCP servers.
+Setup takes about six minutes. It installs LearnHarness and its five core plugins, builds the app, tests it and prints registration instructions.
 
-Then start a **new** thread in any project and write, for example:
+### Connect LearnHarness to all projects
+
+1. Paste the printed instructions into a T3 thread that can change environment settings. If T3 denies the change in Auto mode, use a Full Access thread for this step. You can also enter the printed command and arguments under **Settings → Tools → MCP servers** for the environment.
+2. Check that the agent confirms `learnharness` is enabled for **all projects in this environment**. The agent should call `t3_mcp_server_update` and then `t3_mcp_servers_read`, omitting `projectId` from both calls. Supplying a project ID limits the operation to that project.
+3. Start a **new thread** in any project and try this prompt.
 
 > Teach me why a square's area grows by four when its side doubles. Use LearnHarness.
 
@@ -47,7 +51,7 @@ End running lessons in T3 first. Then run the install command again. It download
 
 In a copy you cloned yourself, `git pull` and `npm run t3:setup` do the same.
 
-If setup prints another command than before, for example after you changed Node, paste its sentence into a T3 thread again. T3 starts LearnHarness with the exact path of Node.
+If the command, arguments or environment variables change, [repeat the registration step](#connect-learnharness-to-all-projects). T3 starts LearnHarness with the exact path of Node.
 
 Start a new thread afterwards. T3 remembers a server's tools and refreshes the list on the first call, so if an update changed the tools, the first thread can still see the old ones. A second new thread sees the current ones.
 
@@ -89,7 +93,7 @@ LearnHarness never sees your provider login. API keys in your environment are ig
 
 ## If something goes wrong
 
-- **The agent doesn't know LearnHarness.** Check Settings → Tools → MCP servers, then start a new thread.
+- **The agent doesn't know LearnHarness or it only works in one project.** Check that `learnharness` is enabled for the environment under **Settings → Tools → MCP servers**. If it appears only in one project, [register it for all projects](#connect-learnharness-to-all-projects) using the same command and arguments, then start a new thread.
 - **"This card is no longer connected", "LearnHarness stopped" or "LearnHarness did not load".** Send any message in the thread, then press "Try again". In the browser panel, ask your agent to open the LearnHarness panel again.
 - **A lesson waits, but its agent does nothing.** The lesson can still belong to a closed thread. Stop the unfinished answer and send a message, or ask your agent to continue this lesson.
 - **The app doesn't open.** Read the last lines of `integrations/t3/data/app/t3-host.log`. They also say when another program uses the port.
