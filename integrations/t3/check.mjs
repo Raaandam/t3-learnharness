@@ -381,8 +381,9 @@ export async function checkLesson(t3, chrome, shot) {
       const other = await start("codex-mcp-client");
       await other.call("lesson_open", { lesson });
       assert.equal((await other.call("lesson_list")).lessons[0].lesson, lesson);
-      const resumed = await other.next();
+      const resumed = await other.main();
       assert.match(resumed.text, /You are the model inside[\s\S]*YOU, EARLIER:[\s\S]*RESULT OF quiz/);
+      assert(await other.job("pdfReader"), "the unfinished PDF follows the lesson to Codex");
       assert((await agent.send("lesson_reply", { request: turn.request, text: "Late" })).isError);
       other.reply(resumed.request, undefined, "Area grows with the square of the side.").catch(() => {}); // still waiting when the session closes
       await card.has("Area grows with the square of the side.");
