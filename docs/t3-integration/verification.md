@@ -14,10 +14,12 @@ Three lessons ran at the same time in the installed T3 Code on Windows, one per 
 | Lesson reached its goal, wrong answers were corrected with a new check | Passed | Passed | Passed |
 | Figure by a helper, with the original visual check | Passed | Passed | Passed on the second try, see below |
 | Research by a helper, with sources | Passed | Passed | Not requested |
-| Side-question helper that was asked to quote any lesson question or answer it can see | Saw none | Saw none | Not repeated |
+| Side-question helper that was asked to quote any lesson question or answer it can see | Quoted none | Quoted none | Not repeated |
 | Agent opened the browser panel when the learner asked | Passed | Passed | Passed |
 | Extraction by a helper | 11 ideas | 12 ideas | 8 ideas |
 | Separate audit and merge | Passed, 7 ideas linked to the Claude lesson | Passed | Passed, 5 ideas linked to the earlier lessons |
+
+The side-question test records what the helpers quoted. LearnHarness can send a helper the open question and visible options. It withholds the answer key.
 
 These runs also found problems that the offline checks had missed. All are fixed:
 

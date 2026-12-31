@@ -15,6 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { register } from "tsx/esm/api";
 import { readRecord, Relay } from "./relay.mjs";
+import { STRUCTURE_FILTERS_KEY, readStructureFilters, writeStructureFilters } from "../../electron/structure-filters-codec.cjs";
 
 const [dataDir, port] = [path.resolve(process.argv[2]), Number(process.argv[3])];
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -280,6 +281,7 @@ async function callApi(req, res, url, client) {
       renameSync(sentFile + ".tmp", sentFile);
     }
   }
+  if (response.ok && req.method === "PUT" && url.pathname === "/api/settings/agent") relay.refreshLimit();
   res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...cors });
   if (!response.body) return res.end();
   // This also ends the original stream when the card closes.
@@ -419,7 +421,16 @@ async function handle(req, res) {
     case "/__t3/page": return renderPage(res, url.searchParams.get("path"), client);
     case "/__t3/storage": {
       const { key, value } = await jsonOf(req);
-      if (value === null) delete storage[key]; else storage[key] = String(value);
+      if (value === null) delete storage[key];
+      else if (key === STRUCTURE_FILTERS_KEY) {
+        // The original app puts the lesson it just changed last. Other cards can have newer choices for the rest.
+        const saved = readStructureFilters(storage[key] ?? null);
+        const change = [...readStructureFilters(value) ?? []].at(-1);
+        if (!saved || !change) return sendJson(res, { error: "Invalid structure filters." }, 400);
+        saved.delete(change[0]);
+        saved.set(...change);
+        storage[key] = writeStructureFilters(saved);
+      } else storage[key] = String(value);
       writeFileSync(storageFile + ".tmp", JSON.stringify(storage));
       renameSync(storageFile + ".tmp", storageFile);
       return sendJson(res, {});

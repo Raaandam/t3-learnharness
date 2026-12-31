@@ -459,6 +459,16 @@ export async function checkRelay() {
   leave();
   assert(!(await next("b")).workers);
   relay.show("b", "chat_left");
+  const back = relay.connect("gone", "codex-mcp-client");
+  assert.equal(relay.status("gone").ready.length, 1, "the returning owner can collect the waiting summary");
+  back();
+  const disconnect = relay.connect("visitor", "claude-code");
+  relay.show("visitor", "chat_left");
+  disconnect();
+  const reconnect = relay.connect("visitor", "claude-code");
+  assert.equal(relay.status("visitor").ready.length, 1, "the summary survives a session restart before confirmation");
+  reconnect();
+  relay.show("b", "chat_left");
   assert.deepEqual((await next("b")).workers.map(w => w.job), ["left"]);
   assert(relay.status("b").automation.chat_left.on, "looking doesn't change the choice about background work");
   relay.show("b", "chat_left");

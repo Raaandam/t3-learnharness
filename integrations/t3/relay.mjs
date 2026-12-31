@@ -166,12 +166,18 @@ export class Relay {
   own(client, key) {
     this.#last = client;
     if (!key) return;
-    if (this.#owners.get(key) !== client) {
-      this.#owners.set(key, client);
-      // The lesson waits for these, so they move with it, also when a helper of the other thread has them.
-      for (const lane of this.#lanes.values()) if (lane.key === key && lane.kind !== "main" && lane.foreground && lane.client !== client) Object.assign(lane, { client: undefined, issued: false, seen: [] });
-      this.#save();
+    const moved = this.#owners.get(key) !== client;
+    let reclaimed = false;
+    for (const lane of this.#lanes.values()) {
+      if (lane.key !== key || !lane.foreground || lane.kind === "main" || !lane.client || lane.client === client) continue;
+      if (!moved && lane.issued) continue;
+      Object.assign(lane, { client: undefined, issued: false, seen: [] });
+      reclaimed = true;
     }
+    if (moved) {
+      this.#owners.set(key, client);
+      this.#save();
+    } else if (reclaimed) this.#changed();
     this.#suits(key, client);
   }
   /** A card or panel shows this lesson. Only looking never takes it from a thread that is there or from another provider. */
@@ -215,6 +221,7 @@ export class Relay {
       ready, automation: this.#automation, shared: Object.entries(SHARED).map(([kind, title]) => [kind + ":" + name, "for " + title]),
       held: Object.entries(held).map(([key, count]) => ({ key, count, title: sharedTitle(key) ?? this.#titleOf(key) })) };
   }
+  refreshLimit() { this.#changed(); }
   subscribe(listener) {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
@@ -231,6 +238,7 @@ export class Relay {
     this.#last ??= id;
     const ofThread = lane => (lane.client ?? lane.from) === id;
     for (const lane of this.#lanes.values()) {
+      if (lane.foreground && !lane.issued && this.#owners.get(lane.key) === id) lane.client = undefined;
       if (!lane.shared) continue;
       lane.from ??= id; // it started before any thread was there
       if (ofThread(lane)) lane.key = lane.shared + ":" + name;
@@ -251,7 +259,10 @@ export class Relay {
       this.#clients.delete(id);
       if (this.#last === id) this.#last = [...this.#clients.keys()].at(-1) ?? id;
       // The next session of this thread starts without the history this one had.
-      for (const lane of this.#lanes.values()) if (lane.client === id) Object.assign(lane, { client: undefined, issued: false, seen: [] });
+      for (const lane of this.#lanes.values()) {
+        if (lane.client !== id || (lane.foreground && !lane.issued && lane.kind === "worker")) continue;
+        Object.assign(lane, { client: undefined, issued: false, seen: [] });
+      }
       this.#changed();
     };
   }
