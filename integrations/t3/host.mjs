@@ -53,7 +53,8 @@ for (const address of ["127.0.0.1", "::1"]) {
 // T3 sessions use this token, also after a restart. Cards and panels get one that ends with this process.
 const hostFile = path.join(dataDir, "t3-host.json");
 // Two servers on different ports would overwrite each other's lessons. This lock ends with the process, also after a crash.
-const lock = new DatabaseSync(path.join(dataDir, "t3-lock.sqlite"), { timeout: 2000 });
+const lockFile = path.join(dataDir, "t3-lock.sqlite");
+const lock = new DatabaseSync(lockFile, { timeout: 2000 });
 try { lock.exec("BEGIN EXCLUSIVE"); } catch (error) {
   if (error.errcode !== 5) throw error; // 5: another process has it
   console.error("LearnHarness already runs with this data on port " + readRecord(hostFile).port + ".");
@@ -157,6 +158,9 @@ for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(
 const t3Homes = [path.join(homedir(), ".t3"), path.resolve((process.env.T3CODE_HOME ?? "").trim().replace(/^~(?=$|[\\/])/, homedir()) || path.join(homedir(), ".t3"))];
 for (const state of t3Homes.flatMap(home => ["userdata", "dev"].map(name => path.join(home, name))))
   otherPrivate.push({ folder: state, except: path.join(state, "attachments") }, { folder: real(state), except: real(path.join(state, "attachments")) });
+
+// On macOS and Linux, reading the lock file in this process would end the lock.
+otherPrivate.push({ folder: lockFile }, { folder: real(lockFile) });
 
 // The learner chose these files. When file access is limited to some folders, each stays readable in the lesson they sent it to.
 const lessonWork = new AsyncLocalStorage(), sentFile = path.join(dataDir, "t3-sent.json");
@@ -305,7 +309,7 @@ const agentCalls = {
     // Antigravity moves a result above 10,240 bytes to a file.
     let room = 9000;
     for (const { id, title, kind } of rest.slice(0, 50)) {
-      const entry = { lesson: id, title: title.slice(0, 200), mode: kind ?? "teach" };
+      const entry = { lesson: id, title: String(title ?? "Untitled session").slice(0, 200), mode: kind ?? "teach" };
       if ((room -= Buffer.byteLength(JSON.stringify(entry))) < 0) break;
       lessons.push(entry);
     }

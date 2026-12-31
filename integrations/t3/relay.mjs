@@ -350,7 +350,8 @@ export class Relay {
   /** Jobs that may start now, as many as the learner's limit leaves room for. */
   #startable(client) {
     let free = this.#limit() - [...this.#lanes.values()].filter(l => l.issued && !l.foreground && !l.stopped).length;
-    return this.#waiting(client).filter(l => l.kind !== "main" && !l.issued && this.#allowed(l) && (l.foreground || free-- > 0));
+    return this.#waiting(client).filter(l => l.kind !== "main" && !l.issued && this.#allowed(l) && (l.foreground || free-- > 0))
+      .slice(0, 15); // Antigravity moves a result above 10,240 bytes to a file. The next call starts the rest.
   }
 
   /** Wait for what the original loop says after a helper's reply. */

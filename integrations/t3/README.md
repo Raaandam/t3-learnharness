@@ -42,6 +42,8 @@ git pull
 npm run t3:setup
 ```
 
+If setup prints another command than before, for example after you changed Node, paste its sentence into a T3 thread again. T3 starts LearnHarness with the exact path of Node.
+
 Start a new thread afterwards. T3 remembers a server's tools and refreshes the list on the first call, so if an update changed the tools, the first thread can still see the old ones. A second new thread sees the current ones.
 
 ## Use

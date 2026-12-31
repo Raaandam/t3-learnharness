@@ -110,7 +110,7 @@ tool("lesson_open", "Open LearnHarness in T3. Give a topic to start a new lesson
   { topic: z.string().trim().min(1).max(4000).optional(), mode: z.enum(["teach", "practice"]).optional(), lesson: z.string().max(100).optional() },
   { ...write, _meta: { ui: { resourceUri: uri }, "ui/resourceUri": uri } }, async input => {
     const { path, title, lesson, panel } = await ask("open", input);
-    const next = "LearnHarness is ready" + (title ? " at \"" + title + "\"" : "") + (lesson ? ", lesson " + lesson : "") + ". " +
+    const next = "LearnHarness is ready" + (title ? " at \"" + String(title).slice(0, 200) + "\"" : "") + (lesson ? ", lesson " + lesson : "") + ". " +
       (showsCards() ? "The learner uses it in the card." : openPanel(panel)) + " Now call lesson_next.";
     // Codex and Claude Code read only the structured part. The card reads card and path.
     return { content: [{ type: "text", text: next }], structuredContent: { next, card: randomUUID(), path } };

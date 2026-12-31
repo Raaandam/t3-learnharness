@@ -145,7 +145,7 @@
       if (data?.learnharness === "started") started = true;
       else if (data?.learnharness === "failed") reload();
       else if (data?.learnharness === "wake") wake();
-      else if (data?.learnharness === "status") { state = data; Object.assign(document.body.style, data.style); draw(); }
+      else if (data?.learnharness === "status") { reloads = 0; state = data; Object.assign(document.body.style, data.style); draw(); }
       else if (["open", "download"].includes(data?.learnharness)) act(data.learnharness, data);
       return;
     }

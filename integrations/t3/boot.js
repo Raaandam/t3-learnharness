@@ -170,7 +170,8 @@ let boot, response;
 try {
   // A proxy can answer with a page of its own.
   const first = fetch("/__t3/boot").then(async res => {
-    if (res.status !== 403 && !(await res.clone().json()).theme) throw new Error("Something else answered.");
+    const answer = await res.clone().json();
+    if (!(res.status === 403 ? answer.error : answer.theme)) throw new Error("Something else answered.");
     return res;
   });
   response = await first.catch(async () => {

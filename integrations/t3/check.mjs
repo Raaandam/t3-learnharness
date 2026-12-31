@@ -907,12 +907,17 @@ export async function checkSettings(t3, chrome) {
     await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: false, folders: [] } } });
     void say(agent, lesson, { type: "text", text: "Go on." });
     const t3Home = path.join(homedir(), ".t3");
-    const keys = await agent.reply((await agent.next()).request, [fileURLToPath(new URL("../../auth.json", import.meta.url)), path.join(t3Home, "userdata/secrets/none"), path.join(t3Home, "userdata/attachments/none")]
+    const keys = await agent.reply((await agent.next()).request, [fileURLToPath(new URL("../../auth.json", import.meta.url)), path.join(t3Home, "userdata/secrets/none"), path.join(t3Home, "userdata/attachments/none"), path.join(profile.dir, "t3-lock.sqlite")]
       .map(file => ({ tool: "read", input: { path: file } })));
-    assert.deepEqual(keys.text.split("RESULT OF read").slice(1).map(text => text.includes("protected location")), [true, true, false]);
+    assert.deepEqual(keys.text.split("RESULT OF read").slice(1).map(text => text.includes("protected location")), [true, true, false, true]);
     await agent.reply(keys.request, undefined, "I can't.");
-    // The server still holds its data folder after all this.
-    assert.throws(() => new DatabaseSync(path.join(profile.dir, "t3-lock.sqlite")).exec("BEGIN EXCLUSIVE"), /locked/);
+    // The server still holds its data folder after all this, also after a lesson searched through it.
+    void say(agent, lesson, { type: "text", text: "Go on." });
+    const search = await agent.reply((await agent.next()).request, [{ tool: "grep", input: { pattern: "in no file at all", path: profile.dir } }]);
+    assert.match(search.text, /RESULT OF grep/);
+    await agent.reply(search.request, undefined, "I can't.");
+    const lateLock = new DatabaseSync(path.join(profile.dir, "t3-lock.sqlite"));
+    try { assert.throws(() => lateLock.exec("BEGIN EXCLUSIVE"), /locked/); } finally { lateLock.close(); }
     console.log("Settings: blocked keys and providers, prompt override, five plugins, their worker and their actions, and file access passed.");
   });
 }

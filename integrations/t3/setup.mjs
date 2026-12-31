@@ -163,6 +163,7 @@ try {
   if (!npm) throw new Error("Run this with npm run t3:setup.");
   const args = process.argv.slice(2).flatMap(arg => arg.startsWith("--import=") ? ["--import", arg.slice(9)] : arg);
   const wantsImport = args.indexOf("--import");
+  if (wantsImport < 0 && process.env.npm_config_import) throw new Error("PowerShell removed a part of this command. Run: npm run t3:setup '--' --import");
   const node = findNode();
   const env = { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: "1" };
   const PATH = Object.keys(env).find(key => key.toUpperCase() === "PATH");
@@ -177,8 +178,8 @@ try {
   await test(node, server);
   const variables = Object.entries({ LH_T3_DATA_DIR: process.env.LH_T3_DATA_DIR && profile, LH_T3_PORT: process.env.LH_T3_PORT }).filter(([, value]) => value);
   console.log(`
-LearnHarness works on this PC. T3 Code needs to know about it once.
-Paste this into any T3 thread:
+LearnHarness works on this PC. T3 Code needs to know about it.
+Paste this into any T3 thread, once and again whenever the command below changes:
 
   Use t3_mcp_server_update to add the MCP server "learnharness" to this environment,
   with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}]${variables.length ? ",\n  and the environment variables " + JSON.stringify(Object.fromEntries(variables)) : ""}.
