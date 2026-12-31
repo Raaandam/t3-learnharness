@@ -47,8 +47,12 @@
   };
   function show({ mode, displayMode = mode } = {}) {
     if (displayMode) document.body.dataset.mode = displayMode;
-    if (!panel && displayMode !== "fullscreen") send({ method: "ui/notifications/size-changed", params: { height: HEIGHT } });
+    if (!panel && document.body.dataset.mode !== "fullscreen") {
+      const height = app ? HEIGHT : status.scrollHeight;
+      if (height) send({ method: "ui/notifications/size-changed", params: { height } });
+    }
   }
+  if (!panel) new ResizeObserver(() => { if (!app) show(); }).observe(status);
   // The bar shows whether the T3 agent is listening and holds the choice about background work.
   let state, problem, asked, timer, started, reloading, opened, reloads = 0;
   const part = (tag, props) => Object.assign(document.createElement(tag), props);
@@ -91,16 +95,44 @@
         onclick: () => ask({ learnharness: "panel" }) }),
       part("button", { textContent: document.body.dataset.mode === "fullscreen" ? "Exit full screen" : "Full screen", onclick: () => act("fullscreen") })]));
   }
+  const stopped = error => /thread is not running|LearnHarness stopped|card is no longer connected/i.test(error.message);
+  async function resume() {
+    status.textContent = "Confirm the message in T3 to resume.";
+    try {
+      await requests.wake();
+    } catch {
+      return paused("To resume, send \"Continue my LearnHarness lesson\" in this thread, then try again.", false);
+    }
+    reconnect();
+  }
+  function paused(message = "This lesson is paused.", wakeAgent = true) {
+    status.textContent = message + " ";
+    status.append(part("button", { textContent: "Resume lesson", onclick: wakeAgent ? resume : reconnect }));
+    show();
+  }
+  // T3 can accept the message before the new session can answer lesson_card.
+  async function reconnect() {
+    reloads = 0;
+    for (const wait of [0, 500, 1000, 2000, 4000, 8000]) {
+      if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+      try { return await connect(); } catch (error) {
+        if (!stopped(error)) return fail(error);
+      }
+    }
+    paused("Still waiting for T3. Send \"Continue my LearnHarness lesson\" in this thread if needed.", false);
+  }
   function fail(error) {
     clearTimeout(timer);
     clearTimeout(reloading);
     document.querySelector("#bar").replaceChildren();
     app?.remove();
     app = undefined;
+    if (!panel && place && stopped(error)) return paused();
     // A panel without access needs a new link.
     if (panel && !sessionStorage.getItem("learnharness")) return status.textContent = error.message + " Ask your T3 agent to open the LearnHarness panel.";
     status.textContent = error.message + " Send a message in this thread, then try again. ";
     status.append(part("button", { textContent: "Try again", onclick: () => { reloads = 0; connect().catch(fail); } }));
+    show();
   }
   /** Trade the link's code for access. The tab keeps it, so it can be reloaded. */
   async function openLink() {

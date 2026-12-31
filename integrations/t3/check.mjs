@@ -115,7 +115,7 @@ export async function withProfile(run) {
 }
 
 /** Show the card the way T3 does: its host code, its content policy and its sandbox. */
-export async function openCard(t3, browser, session, launch, lost = []) {
+export async function openCard(t3, browser, session, launch, lost = [], stopped = false) {
   const { tools } = await session.mcp.listTools();
   const uri = t3.mcpAppToolResourceUri(tools.find(t => t.name === "lesson_open")._meta);
   const [resource] = (await session.mcp.readResource({ uri })).contents;
@@ -124,7 +124,8 @@ export async function openCard(t3, browser, session, launch, lost = []) {
   const page = await browser.newPage();
   await page.setViewport({ width: 1280, height: 900 });
   await page.setUserAgent({ userAgent: await browser.userAgent() + " Electron/44.13.3" }); // as in T3's desktop app
-  const events = { messages: [], links: [], files: [], errors: [], modes: [] };
+  const events = { messages: [], links: [], files: [], errors: [], modes: [], heights: [] };
+  let delayed = stopped;
   // Drop these requests once, as Chrome does with all that run when the network changes.
   if (lost.length) await page.setRequestInterception(true);
   if (lost.length) page.on("request", request => {
@@ -139,12 +140,16 @@ export async function openCard(t3, browser, session, launch, lost = []) {
     post: message => void page.evaluate(m => document.querySelector("iframe").contentWindow.postMessage(m, "*"), message).catch(() => {}),
     hostContext: () => ({ theme: "light", displayMode: mode, availableDisplayModes: ["inline", "fullscreen"] }),
     readResource: params => session.mcp.readResource(params),
-    callTool: params => {
+    callTool: async params => {
+      if (stopped && (!events.messages.length || delayed)) {
+        if (events.messages.length) delayed = false;
+        throw new Error("The app's thread is not running. Send a message in the thread that created it to use the app again.");
+      }
       const tool = tools.find(t => t.name === params.name);
       assert(t3.mcpAppToolCallableByApp(tool._meta) && tool.annotations.readOnlyHint, params.name + " would need a confirmation");
       return session.mcp.callTool(params);
     },
-    onSizeChanged() {}, openLink: async url => { events.links.push(url); }, sendMessage: async text => { events.messages.push(text); },
+    onSizeChanged({ height }) { events.heights.push(height); }, openLink: async url => { events.links.push(url); }, sendMessage: async text => { events.messages.push(text); },
     downloadFile: async files => { // a linked file is read through MCP, as T3 does
       for (const file of files) events.files.push(file._tag === "embedded" ? file
         : { ...file, bytes: Buffer.from((await session.mcp.readResource({ uri: file.uri })).contents[0].blob, "base64") });
@@ -161,6 +166,17 @@ export async function openCard(t3, browser, session, launch, lost = []) {
     frame.srcdoc = doc;
     document.body.append(frame);
   }, t3.injectMcpAppCsp(resource.text, csp));
+  if (stopped) {
+    const outer = page.mainFrame().childFrames()[0];
+    await until(() => outer.evaluate(() => !!document.querySelector("#status button")), "the stopped card");
+    await delay(100);
+    assert(events.heights.at(-1) > 0 && events.heights.at(-1) < 200, "Stopped card heights: " + events.heights);
+    assert.deepEqual(events.messages, []);
+    await outer.evaluate(() => {
+      if (document.querySelector("#status button").textContent !== "Resume lesson") throw new Error("No resume button");
+      document.querySelector("#status button").click();
+    });
+  }
   // The card can load the app again, so this looks for its frame each time.
   const frame = () => page.frames().find(f => f.url().startsWith("http://127.0.0.1:"));
   assert.equal(await until(() => frame()?.evaluate(() => self.origin).catch(() => undefined), "the app frame"), "null");
@@ -192,6 +208,24 @@ async function lastCall(session, chatId, name) {
 }
 /** Send what the original composer sends. The reply streams until the turn ends. */
 const say = (session, chatId, input) => session.api("/api/chat", { method: "POST", body: { chatId, input } }).catch(() => {});
+
+export async function checkResume(t3, chrome) {
+  await withProfile(async start => {
+    const browser = await puppeteer.launch({ headless: true, executablePath: chrome });
+    try {
+      const agent = await start("codex");
+      const first = await agent.call("lesson_open", { topic: "Resume area lesson" });
+      const lesson = /chat_\w+/.exec(first.text)[0];
+      const launch = await agent.call("lesson_open", { lesson });
+      const card = await openCard(t3, browser, agent, launch, [], true);
+      await until(() => card.events.heights.at(-1) === 820, "restored card height");
+      assert.deepEqual(card.events.messages, ["Continue my LearnHarness lesson. Call lesson_next."]);
+      await until(() => card.frame.evaluate(id => window.__t3?.place === "/chat/" + id, lesson), "same lesson");
+      assert.deepEqual(card.events.errors, []);
+      console.log("Stopped card shrank and resumed the saved lesson after one wake request.");
+    } finally { await browser.close(); }
+  });
+}
 
 export async function checkLesson(t3, chrome, shot) {
   await withProfile(async (start, profile) => {

@@ -62,7 +62,9 @@ Start a new thread afterwards. T3 remembers a server's tools and refreshes the l
 | Codex, Claude Code | In a card in the conversation. "Full screen" enlarges it. "Browser panel" moves it to T3's browser panel. |
 | Antigravity | In T3's browser panel, because T3 has no cards for Antigravity |
 
-Everything happens in the app: questions, confidence, thinking fields, side questions, practice, the graph and the settings. The agent waits for your answers. If you stay away for about ten minutes, it ends its turn. In a card, your next answer asks T3 to continue. T3 may ask you to confirm that. In the browser panel, write "continue" in the thread. Waiting costs a little of your plan, because the agent asks again every 45 seconds, or every 4 minutes with Claude Code.
+Answer questions, practise and review your knowledge graph in the app. The tutor checks for your answer every 45 seconds with Codex or every four minutes with Claude Code. These checks use your subscription. After about ten minutes without an answer, the tutor stops checking.
+
+If the lesson is still visible, answer the question to continue. If the card says the lesson is paused, click **Resume lesson** and confirm the message in T3. The card reconnects to your saved lesson. In the browser panel, send "continue" in the original thread.
 
 **Background work.** Research, figures, demos, PDF reading and the knowledge graph need helper agents. They start only after you tick "Background work in this lesson". Side questions and the summaries that keep a very long lesson going also use a helper, without this choice. The choice belongs to one lesson and one provider. LearnHarness turns it off when a helper reaches a usage limit, is cancelled in T3, or stops responding, and when you continue the lesson with another provider. Stopping a single job in LearnHarness stops only that job. LearnHarness never retries a failed job with another provider. If the original thread is closed and you open the lesson in a thread with a different provider, that provider can receive the lesson history to finish a waiting summary. This does not turn on background work for that provider. A lesson's work belongs to the thread where you last used the lesson and waits while that thread is closed. A helper that already runs can finish in the earlier thread if both threads use the same provider. A waiting review holds up the graph work of other lessons, so open that thread again, or continue the lesson in another thread. Imported notes and plugins have their own choice for each provider, which the bar shows outside a lesson.
 
@@ -94,7 +96,7 @@ LearnHarness never sees your provider login. API keys in your environment are ig
 ## If something goes wrong
 
 - **The agent doesn't know LearnHarness or it only works in one project.** Check that `learnharness` is enabled for the environment under **Settings → Tools → MCP servers**. If it appears only in one project, [register it for all projects](#connect-learnharness-to-all-projects) using the same command and arguments, then start a new thread.
-- **"This card is no longer connected", "LearnHarness stopped" or "LearnHarness did not load".** Send any message in the thread, then press "Try again". In the browser panel, ask your agent to open the LearnHarness panel again.
+- **The card stays disconnected.** Send "Continue my LearnHarness lesson" in the original thread, then click **Resume lesson** or **Try again** on older cards. If the browser panel disconnected, ask the agent to reopen it.
 - **A lesson waits, but its agent does nothing.** The lesson can still belong to a closed thread. Stop the unfinished answer and send a message, or ask your agent to continue this lesson.
 - **The app doesn't open.** Read the last lines of `integrations/t3/data/app/t3-host.log`. They also say when another program uses the port.
 - **Setup stops.** Run it again. It continues with the steps that are missing.
