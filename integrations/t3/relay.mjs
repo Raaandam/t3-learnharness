@@ -92,8 +92,22 @@ export class Relay {
     this.#timer = setInterval(() => this.#sweep(), Math.min(silentMs / 4, MINUTE / 2)).unref();
   }
 
-  /** Run what a card or panel asked for. Work without a lesson that starts in it stays with its client. */
-  for(client, work) { return this.#origin.run(client, work); }
+  /**
+   * Run what a card or panel asked for. Work without a lesson that starts in it stays with its client.
+   * Work on a lesson moves the lesson to this client, but only once the original accepts it.
+   */
+  for(client, work, key) {
+    const call = { client, key }, result = this.#origin.run(call, work);
+    return key ? result.then(response => {
+      if (response.ok) this.#accept(call);
+      call.key = undefined;
+      return response;
+    }) : result;
+  }
+  #accept(call) {
+    if (call.key) this.own(call.client, call.key);
+    call.key = undefined;
+  }
 
   // What LearnHarness calls.
 
@@ -114,10 +128,12 @@ export class Relay {
     const run = this.#runs.get(options?.sessionId);
     const lesson = !run && /^chat_/.test(options?.sessionId ?? "") ? options.sessionId : undefined;
     const id = lesson ?? run?.runId ?? options?.sessionId ?? randomUUID();
-    let lane = this.#lanes.get(id);
     const owned = lesson ?? (/^chat_/.test(run?.sourceId ?? "") ? run.sourceId : undefined);
+    const call = this.#origin.getStore();
+    if (owned && call?.key === owned) this.#accept(call); // the original already works on it
+    let lane = this.#lanes.get(id);
     // Work of a lesson waits for the lesson's own thread, whoever's request started it.
-    const from = owned ? undefined : this.#origin.getStore() ?? this.#last, shared = owned ? undefined : run?.sourceId ? "notes" : "plugins";
+    const from = owned ? undefined : call?.client ?? this.#last, shared = owned ? undefined : run?.sourceId ? "notes" : "plugins";
     if (!lane) this.#lanes.set(id, lane = { id, known: !!run, role: run?.role, from, shared, key: owned ?? shared + ":" + this.#names.get(from),
       kind: lesson ? "main" : run?.role === "sideQuestion" ? "side" : "worker",
       // The learner asked for these, or the lesson can't continue without them, as with a history summary.

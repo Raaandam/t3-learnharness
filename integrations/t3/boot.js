@@ -5,6 +5,9 @@ const { token, client, card } = place;
 const tell = data => parent.postMessage(data, "*");
 tell({ learnharness: "started" });
 const uploads = new Map(); // attached files on their way to the local server, by the ID in their path
+// A browser opens at most six connections to one address, and every card keeps some open. So each one uses
+// a name of its own for this PC. Browsers keep every name that ends in .localhost on the same computer.
+let name = "card" + Math.random().toString(36).slice(2) + ".localhost";
 const local = input => {
   const url = new URL(input instanceof Request ? input.url : input, location.href);
   return url.origin === new URL(location.href).origin ? url : undefined;
@@ -18,7 +21,10 @@ window.fetch = async (input, init) => {
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.set("x-lh-t3", token);
   headers.set("x-lh-client", client);
-  const send = () => nativeFetch(input, { ...init, headers });
+  const send = () => {
+    if (name) url.hostname = name;
+    return nativeFetch(input instanceof Request ? new Request(url, input) : url, { ...init, headers });
+  };
   if ((init?.method ?? input.method ?? "GET") !== "GET") return send();
   // The browser drops running requests when the network changes, also those to this PC.
   return send().catch(async error => {
@@ -34,6 +40,7 @@ window.EventSource = class extends NativeEventSource {
     const url = local(input);
     url?.searchParams.set("t3token", token);
     url?.searchParams.set("t3client", client);
+    if (url && name) url.hostname = name;
     super(url ?? input, options);
   }
 };
@@ -155,11 +162,13 @@ const desktop = {
   }),
 };
 
-let boot;
-const response = await fetch("/__t3/boot").catch(() => undefined);
-if (!response?.ok) tell({ learnharness: "lost" });
+let boot, response;
+try {
+  response = await fetch("/__t3/boot").catch(() => { name = undefined; return fetch("/__t3/boot"); }); // a browser without such names
+  if (response.ok) boot = await response.json();
+} catch { /* the browser dropped it */ }
+if (!boot) tell({ learnharness: response?.ok === false ? "lost" : "failed" });
 else {
-  boot = await response.json();
   window.lh = desktop;
   const kept = Object.entries(boot.storage), tab = "t3-tab:" + card + ":", save = (key, value) => void post("/__t3/storage", { key, value });
   Object.defineProperty(window, "localStorage", { value: storage(kept, save) });

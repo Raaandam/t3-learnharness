@@ -79,7 +79,7 @@ LearnHarness never sees your provider login. API keys in your environment are ig
 ## If something goes wrong
 
 - **The agent doesn't know LearnHarness.** Check Settings → Tools → MCP servers, then start a new thread.
-- **"This card is no longer connected", "LearnHarness stopped" or "LearnHarness did not load".** Send any message in the thread, then press "Try again".
+- **"This card is no longer connected", "LearnHarness stopped" or "LearnHarness did not load".** Send any message in the thread, then press "Try again". In the browser panel, ask your agent to open the LearnHarness panel again.
 - **The app doesn't open.** Read the last lines of `integrations/t3/data/app/t3-host.log`. They also say when another program uses the port.
 - **Setup stops.** Run it again. It continues with the steps that are missing.
 

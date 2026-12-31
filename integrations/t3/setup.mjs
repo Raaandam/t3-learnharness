@@ -45,8 +45,10 @@ async function stopHost(dir = profile) {
   let ours;
   for (const deadline = Date.now() + 15_000; ours === undefined;) {
     try { ours = await isHost(host); } catch (error) {
-      if (error.name !== "TimeoutError") return; // nothing uses the port
-      if (Date.now() > deadline) throw new Error(running); // a server that starts answers late
+      // A server that starts or ends answers late or breaks off.
+      if (error.name !== "TimeoutError" && !["ECONNRESET", "UND_ERR_SOCKET"].includes(error.cause?.code)) return; // nothing uses the port
+      if (Date.now() > deadline) throw new Error(running);
+      await new Promise(resolve => setTimeout(resolve, 200));
     }
   }
   if (!ours) {
@@ -55,7 +57,7 @@ async function stopHost(dir = profile) {
     throw new Error("Another or an earlier " + running);
   }
   await fetch("http://127.0.0.1:" + host.port + "/__t3/stop", { method: "POST", headers: { "x-lh-t3": host.token }, signal: AbortSignal.timeout(3000) }).catch(() => {});
-  for (const deadline = Date.now() + 15_000; await isHost(host).catch(error => error.name === "TimeoutError"); await new Promise(resolve => setTimeout(resolve, 200)))
+  for (const deadline = Date.now() + 15_000; await isHost(host).catch(error => error.cause?.code !== "ECONNREFUSED"); await new Promise(resolve => setTimeout(resolve, 200)))
     if (Date.now() > deadline) throw new Error(running);
 }
 
@@ -161,12 +163,13 @@ try {
   await stopHost(); // T3 can have started the old version meanwhile
   const server = path.join(root, "integrations", "t3", "server.mjs");
   await test(node, server);
+  const variables = Object.entries({ LH_T3_DATA_DIR: process.env.LH_T3_DATA_DIR && profile, LH_T3_PORT: process.env.LH_T3_PORT }).filter(([, value]) => value);
   console.log(`
 LearnHarness works on this PC. T3 Code needs to know about it once.
 Paste this into any T3 thread:
 
   Use t3_mcp_server_update to add the MCP server "learnharness" to this environment,
-  with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}]${process.env.LH_T3_DATA_DIR ? ",\n  and the environment variable LH_T3_DATA_DIR set to " + JSON.stringify(profile) : ""}.
+  with command ${JSON.stringify(node)} and args [${JSON.stringify(server)}]${variables.length ? ",\n  and the environment variables " + JSON.stringify(Object.fromEntries(variables)) : ""}.
 
 Then start a new thread and write: Teach me something with LearnHarness.`);
 } catch (error) {

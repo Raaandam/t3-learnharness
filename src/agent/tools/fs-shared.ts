@@ -106,9 +106,9 @@ function isPluginCredential(absolute: string, dataDir: string): boolean {
 /** Other LearnHarness profiles on this computer, whose keys stay closed too. Only the T3 server adds some. */
 export const otherProfiles: { authFile: string; data: string }[] = [];
 /** Private folders of the program around LearnHarness, except the learner's own files in them. */
-export const otherPrivate: { folder: string; except: string }[] = [];
+export const otherPrivate: { folder: string; except?: string }[] = [];
 
-function credentialFiles(authFile: string): string[] {
+export function credentialFiles(authFile: string): string[] {
 	return [authFile, ...SUBSCRIPTION_FILES.map((name) => path.join(/* turbopackIgnore: true */ path.dirname(authFile), name))];
 }
 
@@ -131,7 +131,7 @@ export function isSensitivePath(absolute: string, home: string = os.homedir(), a
 		credentialFiles(authFile).some((p) => isWithin(file, p)) ||
 		isCredentialTemp(file, path.dirname(authFile), path.basename(comparisonPath(authFile))) ||
 		isPluginCredential(file, PATHS.data) ||
-		otherPrivate.some(({ folder, except }) => isWithin(file, folder) && !isWithin(file, except)) ||
+		otherPrivate.some(({ folder, except }) => isWithin(file, folder) && !(except && isWithin(file, except))) ||
 		/(auth|credentials|t3-host)\.json/i.test(path.basename(file)) && otherProfiles.some((other) => credentialFiles(other.authFile).some((p) => isWithin(file, p)) || isPluginCredential(file, other.data) ||
 			isCredentialTemp(file, path.dirname(other.authFile), path.basename(comparisonPath(other.authFile))));
 }

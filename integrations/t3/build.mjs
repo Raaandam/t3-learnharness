@@ -57,6 +57,12 @@ async function buildClient() {
       b.onLoad({ filter: /.*/, namespace: "screens" }, () => ({ resolveDir: root,
         contents: Object.entries(screens).map(([from, names]) => `export { ${[...names].join(", ")} } from "${from}";`).join("\n") }));
       b.onResolve({ filter: /^node:/ }, ({ path }) => ({ path, external: true, sideEffects: false }));
+      // A plugin can name any icon. Imported one by one, each of the 1,700 icons would be a file that every card loads.
+      b.onLoad({ filter: /[\\/]esm[\\/]dynamicIconImports\.mjs$/ }, async ({ path: file }) => {
+        const icons = [];
+        const list = (await readFile(file, "utf8")).replace(/import\((['"][^'"]+['"])\)/g, (_, from) => "Promise.resolve(icon" + (icons.push(from) - 1) + ")");
+        return { contents: icons.map((from, i) => "import * as icon" + i + " from " + from + ";\n").join("") + list, resolveDir: path.dirname(file) };
+      });
     } }],
   });
   const scripts = Object.entries(metafile.outputs).filter(([file]) => file.endsWith(".js"));

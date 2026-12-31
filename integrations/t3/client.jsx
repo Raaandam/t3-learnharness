@@ -47,7 +47,7 @@ function CardBar() {
     const events = new EventSource("/__t3/status");
     let failures = 0;
     events.onmessage = ({ data }) => { failures = 0; setStatus(JSON.parse(data)); };
-    events.onerror = () => { if (++failures > 2) { events.close(); tell({ learnharness: "lost" }); } };
+    events.onerror = () => { if (events.readyState === EventSource.CLOSED || ++failures > 2) { events.close(); tell({ learnharness: "lost" }); } };
     const choose = ({ source, data }) => {
       if (source !== parent) return;
       if (data?.learnharness === "background") void post("/__t3/background", { key: data.key, on: data.on });

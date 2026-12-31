@@ -45,7 +45,7 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | Automatic extraction and separate audit | Original | Runs after the learner allows background work for the lesson |
 | Notes import | Original | |
 | Lesson evidence tools (list, search, read) | Original | |
-| Resume after a crash or restart | Original | Open cards and panels reconnect with one button |
+| Resume after a crash or restart | Original | An open card reconnects with one button. A panel needs a new link from the agent. |
 | History summaries for long lessons | Original | T3's agent also shortens its own context. `lesson_next` with `full` gives it the lesson again. |
 | Existing LearnHarness data | Original | Same file format. `--import` copies a profile. |
 
@@ -67,7 +67,7 @@ Each row was tested on its own for each provider. See [evidence](verification.md
 | Feature | State | Note |
 |---|---|---|
 | Five core plugins: flashcards, coding questions, drawing pad, rich code blocks, session notes | Original | |
-| Community plugins, plugin settings, plugin agents | Original | See the next row for model options |
+| Community plugins, plugin settings, plugin agents | Original | The same code runs. Only the five core plugins were tested. See the next row for model options. |
 | Model options that a plugin sets | Adapted | A request without tools is respected. T3 agents have no temperature, token limit or thinking level per request. A time limit meant for a model API is not applied either, because it would end good work of an agent or a job that waits for your permission. Cancelling works. |
 | Settings, themes, layouts, shortcuts | Original | |
 | Open the plugins folder, downloads, external links | Adapted | Through the local server or T3 |

@@ -94,6 +94,10 @@ class Session {
   }
   close() { return this.mcp.close(); }
 }
+async function stopServer({ dir, port }) {
+  const { token } = await readFile(path.join(dir, "t3-host.json"), "utf8").then(JSON.parse, () => ({}));
+  if (token) await fetch("http://127.0.0.1:" + port + "/__t3/stop", { method: "POST", headers: { "x-lh-t3": token } }).catch(() => {});
+}
 export async function withProfile(run) {
   const profile = { dir: fileURLToPath(new URL("./dist/test-" + randomUUID() + "/", import.meta.url)), port: await freePort() };
   const sessions = [];
@@ -104,8 +108,7 @@ export async function withProfile(run) {
     throw error;
   } finally {
     await Promise.all(sessions.map(s => s.close()));
-    const { token } = await readFile(path.join(profile.dir, "t3-host.json"), "utf8").then(JSON.parse, () => ({}));
-    if (token) await fetch("http://127.0.0.1:" + profile.port + "/__t3/stop", { method: "POST", headers: { "x-lh-t3": token } }).catch(() => {});
+    await stopServer(profile);
     await rm(profile.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
@@ -342,7 +345,7 @@ export async function checkPanel(t3, chrome) {
     res.end(JSON.stringify({ text: "nine unit squares" }));
   }).listen(0, "127.0.0.1");
   try {
-    await withProfile(async start => {
+    await withProfile(async (start, profile) => {
       const thread = randomUUID();
       let agent = await start("antigravity", thread);
       const launch = await agent.call("lesson_open", { topic: "Teach me how area scales" });
@@ -400,6 +403,13 @@ export async function checkPanel(t3, chrome) {
         assert.equal(heard.length, 1);
         assert(heard[0][0] === "/v1/audio/transcriptions" && heard[0][1] > 10_000, "real audio was sent: " + heard[0]);
         assert.deepEqual(errors, []);
+        // After the server started again, the old page has no access and says what to do.
+        await assert.rejects(agent.api("/__t3/stop", { method: "POST" }), /403/, "a page can't stop the server");
+        await stopServer(profile);
+        await agent.close();
+        agent = await start("antigravity", thread);
+        await agent.call("lesson_list");
+        await bar("Ask your T3 agent to open the LearnHarness panel");
         console.log("Panel: one-time link, reload, answers, session restart and dictation passed.");
       } finally { await browser.close(); }
     });
@@ -559,6 +569,13 @@ export async function checkRelay() {
   await delay(20);
   assert(!(await old.next("y", { wait: 20 })).workers);
   assert.equal((await old.next("x", { wait: 20 })).workers[0].job, "moved");
+  // An answer that the original refuses doesn't move the lesson and stops nothing. An accepted one does.
+  await old.for("y", async () => ({ ok: false }), one);
+  assert(old.status("x").automation[one].on);
+  await old.for("y", async () => ({ ok: true }), one);
+  assert.match(old.status("x").automation[one].reason, /Another provider/);
+  await assert.rejects(old.next("x", { job: "moved", wait: 20 }));
+  old.own("x", one);
   old.runClosed({ runId: "moved" });
   await moved;
   // A history summary that a helper already has moves with the lesson, because the lesson can't go on without it.
@@ -705,7 +722,7 @@ export async function checkArtifacts() {
     await agent.reply(turn.request, undefined, "I am reading it.");
     await agent.job("pdfReader");
     const address = "http://127.0.0.1:" + profile.port + "/__t3/";
-    await agent.api("/__t3/stop", { method: "POST" });
+    await stopServer(profile);
     await until(() => fetch(address + "hello").then(() => false, () => true), "the end of the server");
     const again = await start("claude-code", thread);
     await again.call("lesson_open", { lesson });
@@ -774,6 +791,8 @@ export async function checkGraph(t3, chrome) {
       const card = await openCard(t3, browser, agent, launch, lost);
       await card.has("CHAINS");
       assert.deepEqual(lost, []);
+      // A browser opens at most six connections to one address. More open cards than that allows still work.
+      for (const other of await Promise.all([1, 2, 3, 4].map(() => openCard(t3, browser, agent, launch)))) await other.has("CHAINS");
       await card.press("Chains");
       await card.has("1 chain · 2 nodes");
       assert.deepEqual(card.events.errors, []);
@@ -866,9 +885,10 @@ export async function checkSettings(t3, chrome) {
     // Key files of a desktop app beside it and T3's own secrets stay closed without any limit too.
     await agent.api("/api/settings/agent", { method: "PUT", body: { fileAccess: { restricted: false, folders: [] } } });
     void say(agent, lesson, { type: "text", text: "Go on." });
-    const keys = await agent.reply((await agent.next()).request, [fileURLToPath(new URL("../../auth.json", import.meta.url)), path.join(homedir(), ".t3/userdata/secrets/none"), path.join(homedir(), ".t3/userdata/attachments/none")]
+    const t3Home = process.env.T3CODE_HOME || path.join(homedir(), ".t3");
+    const keys = await agent.reply((await agent.next()).request, [fileURLToPath(new URL("../../auth.json", import.meta.url)), path.join(t3Home, "userdata/secrets/none"), path.join(t3Home, "userdata/attachments/none")]
       .map(file => ({ tool: "read", input: { path: file } })));
-    assert.equal(keys.text.match(/protected location/g).length, 2);
+    assert.deepEqual(keys.text.split("RESULT OF read").slice(1).map(text => text.includes("protected location")), [true, true, false]);
     await agent.reply(keys.request, undefined, "I can't.");
     console.log("Settings: blocked keys and providers, prompt override, five plugins, their worker and their actions, and file access passed.");
   });

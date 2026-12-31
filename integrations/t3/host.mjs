@@ -33,16 +33,20 @@ setDefaultAutoSelectFamilyAttemptTimeout(2000); // the original sets this in ins
 // Take the port first. If another session already started a host, this one is not needed.
 let ready;
 const started = new Promise(resolve => { ready = resolve; });
-const server = http.createServer((req, res) => void started.then(() => handle(req, res)).catch(error => {
-  console.error(req.method, req.url.split("?")[0], error);
-  if (!res.headersSent) res.writeHead(500, cors);
-  res.end();
-}));
-server.requestTimeout = 0;
-await new Promise(resolve => server.once("error", error => {
-  console.error(error.code === "EADDRINUSE" ? "Port " + port + " is in use. If that isn't another LearnHarness, set LH_T3_PORT to a free port." : error);
-  process.exit(error.code === "EADDRINUSE" ? 0 : 1);
-}).listen(port, "127.0.0.1", resolve));
+// A browser can use either address for the names of the cards, so no other program may have one of them.
+for (const address of ["127.0.0.1", "::1"]) {
+  const server = http.createServer((req, res) => void started.then(() => handle(req, res)).catch(error => {
+    console.error(req.method, req.url.split("?")[0], error);
+    if (!res.headersSent) res.writeHead(500, cors);
+    res.end();
+  }));
+  server.requestTimeout = 0;
+  await new Promise(resolve => server.once("error", error => {
+    if (address === "::1" && ["EADDRNOTAVAIL", "EAFNOSUPPORT"].includes(error.code)) return resolve(); // this PC has no IPv6
+    console.error(error.code === "EADDRINUSE" ? "Port " + port + " is in use. If that isn't another LearnHarness, set LH_T3_PORT to a free port." : error);
+    process.exit(error.code === "EADDRINUSE" ? 0 : 1);
+  }).listen(port, address, resolve));
+}
 
 // T3 sessions use this token, also after a restart. Cards and panels get one that ends with this process.
 const hostFile = path.join(dataDir, "t3-host.json");
@@ -69,7 +73,7 @@ const { isKnownAuthKey } = await import("../../src/core/auth-keys.ts");
 const { DICTATION_ENGINES } = await import("../../src/core/dictation.ts");
 const { fixedModel } = await import("../../src/core/settings-resolution.ts");
 const { fileAccessPolicy } = await import("../../src/server/file-access.ts");
-const { isSensitivePath, otherPrivate, otherProfiles } = await import("../../src/agent/tools/fs-shared.ts");
+const { credentialFiles, isSensitivePath, otherPrivate, otherProfiles } = await import("../../src/agent/tools/fs-shared.ts");
 const { setFileAccessPolicy } = await import("../../src/agent/tools/file-access.ts");
 const { headlessOverride, realHeadless, resolveChromeExecutablePath, runDemoOnPage } = await import("../../src/agent/subagents/headless.ts");
 
@@ -92,7 +96,7 @@ configureWorkerRequestAdmission(() => Number.MAX_SAFE_INTEGER);
 fixedModel.current = { provider: T3_PROVIDER, id: T3_MODEL };
 // A damaged file stays as it is, so that it can be repaired.
 const { settings, dictationRoutingValid: intact } = lh.readSettingsSnapshot();
-if (intact && ["strong", "cheap", "vision"].some(slot => settings?.models?.[slot]?.model?.provider !== T3_PROVIDER)) {
+if (intact && !lh.fileAccessConfigurationError() && ["strong", "cheap", "vision"].some(slot => settings?.models?.[slot]?.model?.provider !== T3_PROVIDER)) {
   const slot = { model: fixedModel.current };
   lh.writeSettingsRecord({ version: 1, ...settings, models: { strong: slot, cheap: slot, vision: slot } });
 }
@@ -131,14 +135,14 @@ const apps = process.platform === "win32" ? process.env.APPDATA ?? path.join(hom
 const real = file => { try { return realpathSync(file); } catch { return file; } };
 const replaced = readdirSync(path.dirname(dataDir)).filter(name => name.startsWith(path.basename(dataDir) + "-before-import-")).map(name => path.join(path.dirname(dataDir), name));
 for (const [dir, data] of [...[root, path.join(apps, "LearnHarness"), path.join(apps, "LearnHarness-dev")].map(dir => [dir, path.join(dir, "data")]), ...replaced.map(dir => [dir, dir])]) {
-  const file = path.join(dir, "auth.json");
-  // The folder or the file can be a link.
-  for (const authFile of new Set([file, path.join(real(dir), "auth.json"), real(file)])) otherProfiles.push({ authFile, data: authFile === file ? data : real(data) });
+  // The folder, its data and each file can be links.
+  for (const place of new Set([dir, real(dir)])) otherProfiles.push({ authFile: path.join(place, "auth.json"), data: place === dir ? data : real(data) }, { authFile: path.join(place, "auth.json"), data: real(data) });
+  for (const file of credentialFiles(path.join(dir, "auth.json"))) if (real(file) !== file) otherPrivate.push({ folder: real(file) });
 }
 // T3's own state holds secrets too. The files that the learner attached in T3 stay readable.
-const t3Home = process.env.T3CODE_HOME || path.join(homedir(), ".t3");
-for (const home of new Set([t3Home, real(t3Home)]))
-  for (const state of ["userdata", "dev"]) otherPrivate.push({ folder: path.join(home, state), except: path.join(home, state, "attachments") });
+const t3Homes = [path.join(homedir(), ".t3"), path.resolve((process.env.T3CODE_HOME ?? "").trim().replace(/^~(?=$|[\\/])/, homedir()) || path.join(homedir(), ".t3"))];
+for (const state of t3Homes.flatMap(home => ["userdata", "dev"].map(name => path.join(home, name))))
+  otherPrivate.push({ folder: state, except: path.join(state, "attachments") }, { folder: real(state), except: real(path.join(state, "attachments")) });
 
 // The learner chose these files. When file access is limited to some folders, each stays readable in the lesson they sent it to.
 const lessonWork = new AsyncLocalStorage(), sentFile = path.join(dataDir, "t3-sent.json");
@@ -163,7 +167,9 @@ const types = { ".js": "text/javascript", ".css": "text/css", ".html": "text/htm
 // The card has no origin of its own, so every request is cross-origin. The token is what protects them.
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*",
   "access-control-expose-headers": "*", "access-control-max-age": "600", "x-content-type-options": "nosniff" };
-const authorized = given => /^[0-9a-f]{64}$/.test(given) && [token, pageToken].some(known => timingSafeEqual(Buffer.from(given), Buffer.from(known)));
+const same = (given, known) => /^[0-9a-f]{64}$/.test(given) && timingSafeEqual(Buffer.from(given), Buffer.from(known));
+/** What only T3 sessions and setup call. A card or panel has no access to it. */
+const forSessions = pathname => /^\/__t3\/(agent\/|(session|stop|page-token)$)/.test(pathname);
 /** Ways to connect another provider. T3's agents do the work here. Keys for search and speech services are welcome. */
 const connectsProvider = (route, { id, section }) => /\/api\/(subscriptions|claude-code|antigravity|custom-provider)\//.test(route) ||
   ["claudeCode", "antigravity"].includes(section) || /\/api\/keys\/./.test(route) && !!id && !isKnownAuthKey(id) && !DICTATION_ENGINES.some(({ keyId }) => keyId === id);
@@ -238,8 +244,9 @@ async function callApi(req, res, url, client) {
       try { key ??= JSON.parse(body).chatId; } catch { /* the route reports it */ }
     } else body = Readable.toWeb(req);
     // Renaming or deleting a lesson and turning a figure's colors are no work on it.
-    if (client) relay.own(client, req.method === "POST" && !url.pathname.endsWith("/artifact-ui") ? key : undefined);
+    if (client) relay.own(client);
   }
+  const moves = client && req.method === "POST" && !url.pathname.endsWith("/artifact-ui") ? key : undefined;
   // A file belongs to the first lesson it is sent to. A message can quote the path of another lesson's file.
   const files = key && req.method === "POST" && Buffer.isBuffer(body) && body.includes("t3-files")
     ? readdirSync(attachments).filter(id => body.includes(id) && !Object.values(sent).flat().includes(id)) : [];
@@ -247,7 +254,7 @@ async function callApi(req, res, url, client) {
   let response;
   try {
     response = await lessonWork.run(key, () => relay.for(client, () => handler(new Request(url, { method: req.method, headers, body, duplex: "half", signal: closed(res) }),
-      { params: Promise.resolve(found.params) })));
+      { params: Promise.resolve(found.params) }), moves));
   } finally {
     if (files.length) {
       if (!response?.ok) sent[key] = sent[key].filter(id => !files.includes(id)); // the original refused the message
@@ -308,7 +315,7 @@ function stayFor(res, leave) {
 
 async function handle(req, res) {
   // A page on another site could point its own name at this PC.
-  if (!["127.0.0.1:" + port, "localhost:" + port].includes(req.headers.host)) { res.writeHead(421); return res.end(); }
+  if (!["127.0.0.1:" + port, "localhost:" + port].includes(req.headers.host) && !(/^card[a-z0-9]*\.localhost:(\d+)$/.exec(req.headers.host)?.[1] === String(port))) { res.writeHead(421); return res.end(); }
   if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
   const url = new URL(req.url, origin);
   const { pathname } = url;
@@ -337,7 +344,8 @@ async function handle(req, res) {
 
   // Scripts and pictures of plugins load through plain links, which can't carry the token.
   const open = req.method === "GET" && (/^\/api\/plugins\/[^/]+\/assets\//.test(pathname) || /^\/api\/plugin-catalog\/[^/]+\/image$/.test(pathname));
-  if (!open && !authorized(req.headers["x-lh-t3"] ?? url.searchParams.get("t3token"))) return sendJson(res, { error: "This card is no longer connected." }, 403);
+  const given = req.headers["x-lh-t3"] ?? url.searchParams.get("t3token");
+  if (!open && !same(given, token) && (forSessions(pathname) || !same(given, pageToken))) return sendJson(res, { error: "This card is no longer connected." }, 403);
   const client = req.headers["x-lh-client"] ?? url.searchParams.get("t3client") ?? undefined;
   url.searchParams.delete("t3token");
   url.searchParams.delete("t3client");

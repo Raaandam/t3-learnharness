@@ -92,9 +92,12 @@
   }
   function fail(error) {
     clearTimeout(timer);
+    clearTimeout(reloading);
     document.querySelector("#bar").replaceChildren();
     app?.remove();
     app = undefined;
+    // A panel without access needs a new link.
+    if (panel && !sessionStorage.getItem("learnharness")) return status.textContent = error.message + " Ask your T3 agent to open the LearnHarness panel.";
     status.textContent = error.message + " Send a message in this thread, then try again. ";
     status.append(part("button", { textContent: "Try again", onclick: () => { reloads = 0; connect().catch(fail); } }));
   }
@@ -104,7 +107,7 @@
     let saved = JSON.parse(sessionStorage.getItem("learnharness"));
     if (saved?.place.card !== code) {
       const { error, token, client, path } = await (await fetch("/__t3/panel", { method: "POST", body: JSON.stringify({ code }) })).json();
-      if (error) throw new Error(error + " Ask your T3 agent to open the LearnHarness panel.");
+      if (error) throw new Error(error);
       saved = { token, client, place: { card: code, path } };
       sessionStorage.setItem("learnharness", JSON.stringify(saved));
     }
@@ -142,7 +145,7 @@
       return;
     }
     if (source !== parent || data?.jsonrpc !== "2.0") return;
-    if (data.method === "ui/resource-teardown") { app?.remove(); send({ id: data.id, result: {} }); }
+    if (data.method === "ui/resource-teardown") { clearTimeout(timer); clearTimeout(reloading); app?.remove(); send({ id: data.id, result: {} }); }
     else if (data.method === "ui/notifications/host-context-changed") show(data.params);
     else if (data.method === "ui/notifications/tool-result" && !place) {
       place = data.params.structuredContent;
@@ -152,7 +155,7 @@
   });
   if (panel) {
     document.title = "LearnHarness";
-    addEventListener("hashchange", () => connect().catch(fail));
+    addEventListener("hashchange", () => { reloads = 0; connect().catch(fail); });
     connect().catch(fail);
   } else rpc("ui/initialize", { protocolVersion: "2026-01-26", appInfo: { name: "LearnHarness", version: "0.3.0" },
     appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] } })

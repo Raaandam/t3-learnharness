@@ -133,6 +133,7 @@ tool("lesson_list", "List saved LearnHarness lessons, newest first.", {}, read, 
 // The access token goes to the card in _meta, which is not part of what the agent reads.
 tool("lesson_card", "Connect the LearnHarness card. Only the card can use this.", {}, { ...read, _meta: { ui: { visibility: ["app"] } } }, async () => {
   const { token } = JSON.parse(await textOf(await request(await connect(), "/__t3/page-token")));
+  if (!token) throw new Error("LearnHarness is starting. Try again.");
   return { content: [{ type: "text", text: "Connected." }], _meta: { learnharness: { url: origin + "/", token, client } } };
 });
 await server.connect(new StdioServerTransport());

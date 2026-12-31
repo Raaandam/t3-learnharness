@@ -22,7 +22,7 @@ const succeeds = child => new Promise(resolve => child.once("error", () => resol
 export async function isHost({ port, token }) {
   const nonce = randomUUID();
   const res = await fetch("http://127.0.0.1:" + port + "/__t3/hello?nonce=" + nonce, { signal: AbortSignal.timeout(3000) });
-  return (await res.json().catch(() => ({}))).proof === createHmac("sha256", token).update("hello " + nonce).digest("hex");
+  return (await res.json().catch(error => { if (error.name === "TimeoutError") throw error; return {}; })).proof === createHmac("sha256", token).update("hello " + nonce).digest("hex");
 }
 
 /** Run host.mjs in the background. The caller waits until it answers. */
